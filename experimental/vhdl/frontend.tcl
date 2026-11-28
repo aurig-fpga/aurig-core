@@ -23,9 +23,7 @@ proc ::vhdl_index::limits {requested} {
 }
 
 proc ::vhdl_index::analyze_file {path edition {requestedLimits {}}} {
-    variable sourceSerial
     variable readerPath
-    variable engine
     if {$edition ni {1993 2002 2008}} {
         return -code error -errorcode [list VHDL_INDEX EDITION $edition] \
             "Choose edition 1993, 2002 or 2008. Edition 2019 is unverified."
@@ -35,6 +33,13 @@ proc ::vhdl_index::analyze_file {path edition {requestedLimits {}}} {
         return -code error -errorcode {VHDL_INDEX READER} "Load the pinned Core reader first"
     }
 
+    return [analyze_with_reader $path $edition $actualLimits]
+}
+
+# Shared with the private scanner adapter, which uses the loaded Core reader.
+proc ::vhdl_index::analyze_with_reader {path edition actualLimits} {
+    variable sourceSerial
+    variable engine
     set time0 [clock microseconds]
     # Let the reader's SOURCE error and options unwind unchanged.
     set decoded [::aurig::core::util::read_vhdl_source $path]
