@@ -88,3 +88,22 @@ The focused repository-contained tests include candidate families, selected-name
 ## Qualification
 
 The experimental workflow uses pinned Tcl 8.5.19 and 8.6.14 sources. Published P-A at `889a55b83fff83efe13e930c691de4a740186336` passed both hosted experimental Linux jobs and the inherited Core Linux, Windows and pre-commit jobs. Hosted and native Windows experimental qualification are specific to the tested revision. Use Core's production vhdlscan for production consumers.
+
+## Private scanner compatibility trial
+
+The separate `compatibility_route.tcl` entry point is an experimental test seam.
+Core's package loader and public scanner continue to use the legacy path.
+The seam takes the original scanner command prefix, an enable value of `1`,
+an explicit edition and the name of a caller-local diagnostic variable, followed
+by the original scanner arguments. Pass `0` to select the legacy scanner
+immediately. Unknown editions and unsupported options select the legacy scanner.
+The adapter returns the existing scanner dictionary for the whole eligible file.
+A refused request performs one legacy scan with the original arguments.
+
+The initial profile admits empty files and a single basic entity with proved
+flat context and scalar object interfaces. Comment or header metadata, local
+entity content, additional design units, and unproved source layout select the
+legacy path. The trial preserves grouped interface names and expands qualified
+multi-name context clauses. Routing evidence stays in the caller's private
+diagnostic variable. The command signature and diagnostic fields are private and
+revision-specific.

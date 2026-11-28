@@ -1,0 +1,5 @@
+library Alpha,
+  Beta;
+use Alpha.Mix.ALL,
+  Beta.Helpers.item;
+entity expanded is end entity;

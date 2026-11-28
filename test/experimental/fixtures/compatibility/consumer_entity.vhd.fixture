@@ -1,0 +1,9 @@
+entity audit_if is
+  generic (
+    DATA_WIDTH, DEPTH_WIDTH : natural := 4
+  );
+  port (
+    CLOCK_A, CLOCK_B : in bit;
+    RESULT_Q : out bit
+  );
+end entity;

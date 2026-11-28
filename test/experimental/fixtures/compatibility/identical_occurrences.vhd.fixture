@@ -1,0 +1,5 @@
+library Same;
+use Same.Tools.all;
+library Same;
+use Same.Tools.all;
+entity repeated is end entity;
