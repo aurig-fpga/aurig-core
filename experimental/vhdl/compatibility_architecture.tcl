@@ -63,7 +63,7 @@ proc ::vhdl_index::compatibility::architecture::sections {source tape records un
     lassign [projection::interval $source $code [list $lastWordEnd [lindex $tail 1]]] wordStop stop
     if {$wordStop eq {} || $stop - $wordStop > 2} {return {}}
 
-    return [dict create code $code declarative [list [lindex [dict get $unit header_span] 1] $begin]         concurrent [list $bodyStart $end] begin_line [proof::at $source [list $begin]]         decl_section [string trim [string range $text 0 [expr {$beginOffset - 1}]]]         body_section [string trim [string range $text $beginOffset [expr {$stop - 1}]]]]
+    return [dict create code $code bare_end [expr {$endLast - $endFirst == 2}] declarative [list [lindex [dict get $unit header_span] 1] $begin]         concurrent [list $bodyStart $end] begin_line [proof::at $source [list $begin]]         decl_section [string trim [string range $text 0 [expr {$beginOffset - 1}]]]         body_section [string trim [string range $text $beginOffset [expr {$stop - 1}]]]]
 }
 
 proc ::vhdl_index::compatibility::architecture::project {model source view records entity unit path} {
@@ -131,7 +131,7 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
             set declarations [declaration_rows $source $records [dict get $section code] $plan]
             dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
-        lassign [processes_plan $model $view $source $records $owner timings] processPlan processIds problem
+        lassign [processes_plan $model $view $source $records $owner [dict get $section code] timings] processPlan processIds problem
         if {$problem ne {}} {
             lappend bodyIssues $problem
         } else {

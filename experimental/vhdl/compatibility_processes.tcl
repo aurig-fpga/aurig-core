@@ -43,7 +43,7 @@ proc ::vhdl_index::compatibility::architecture::process_header {source row} {
     return [list [dict create label $label sensitivity $sensitivity] {}]
 }
 
-proc ::vhdl_index::compatibility::architecture::processes_plan {model view source records owner timingsVar} {
+proc ::vhdl_index::compatibility::architecture::processes_plan {model view source records owner code timingsVar} {
     upvar 1 $timingsVar timings
     set proofClock [clock clicks -microseconds]
     foreach capability {process_headers sensitivity_lists} {
@@ -82,6 +82,11 @@ proc ::vhdl_index::compatibility::architecture::processes_plan {model view sourc
             $body ne [list [lindex $begin 1] [lindex $end 0]] ||
             [lindex $end 1] != [lindex $span 1]} {
             return [list {} {} [proof::issue unavailable process-owner $region]]
+        }
+        set portMap $::aurig::core::util::re::re_port_map
+        if {[regexp -nocase $portMap [::vhdl_index::slice $source $span]] &&
+            [regexp -nocase $portMap [lexical_text $source $code $span]]} {
+            return [list {} {} [proof::issue unproved process-legacy-instantiation-shadow $span]]
         }
         set clause [dict get $row sensitivity]
         if {[proof::get $clause span] ne [proof::get $clauses $id]} {

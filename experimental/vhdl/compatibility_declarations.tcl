@@ -41,7 +41,7 @@ proc ::vhdl_index::compatibility::architecture::protected_issue {source tape ext
         set span [list $start $stop]
         set spelling [::vhdl_index::slice $source $span]
         if {$lexical in {extended_identifier << >>} || [string first : $spelling] >= 0 ||
-            [regexp -nocase {\mport\s+map\s*\(|\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 $spelling]} {
+            [regexp -nocase {\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 $spelling]} {
             return [proof::issue unproved architecture-protected-text $span]
         }
     }

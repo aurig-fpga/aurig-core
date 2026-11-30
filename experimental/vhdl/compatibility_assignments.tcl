@@ -26,11 +26,15 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
     }
     set entries {}
     set occurrences {}
+    set code [dict get $section code]
+    # A suffix match can steal a real process or mistake a bare architecture
+    # END for a process terminator. A typed or named END closes neither.
+    set mayShadow [expr {$processes ne {} || [dict get $section bare_end]}]
     foreach row [dict get $outcome rows] {
         set span [dict get $row span]
         set id [dict get $row occurrence_id]
-        if {[regexp -nocase {process\M} [::vhdl_index::slice $source $span]] &&
-            [regexp -nocase {process\M} [lexical_text $source [dict get $section code] $span]]} {
+        if {$mayShadow && [regexp -nocase {process\M} [::vhdl_index::slice $source $span]] &&
+            [regexp -nocase {process\M} [lexical_text $source $code $span]]} {
             return [list {} {} [proof::issue unproved architecture-process-shadow $span]]
         }
         set target [dict get $row target_span]

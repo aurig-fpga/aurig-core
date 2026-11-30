@@ -128,7 +128,7 @@ foreach {name process reason} {
     local-deferred {p: process file foo : bit; begin null; end process;} architecture-declaration-content
     fabricated-instance {p: process
         constant tag : string := "port map (x)";
-        begin null; end process;} architecture-protected-text
+        begin null; end process;} process-legacy-instantiation-shadow
     process-shadow {resultprocess <= x;
         p: process (clk) begin null; end process;} architecture-process-shadow
     unresolved-block {b: block is begin p: process begin null; end process; end block;} architecture-block
@@ -141,6 +141,25 @@ foreach {name process reason} {
     compare [fixture $name $process] legacy $reason
     puts [list FALLBACK $name $reason]
 }
+
+# A name suffix alone cannot create a legacy process under a named END.
+equal preserved-suffix [compare [fixture suffix-ok {q <= data_process;}] experimental] {}
+set quoted [file join $scratch quoted-map-without-process.vhd.fixture]
+set fd [open $quoted wb]
+puts $fd {entity e is end entity;
+architecture rtl of e is
+    constant Tag : string := "port map (x)";
+begin
+    q <= d;
+end rtl;}
+close $fd
+equal preserved-quoted-map [compare $quoted experimental] {}
+set bare [file join $scratch bare-end-shadow.vhd.fixture]
+set fd [open $bare wb]
+puts $fd {entity e is end entity;
+architecture rtl of e is begin q <= data_process; end;}
+close $fd
+compare $bare legacy architecture-process-shadow
 
 set assertions 0
 foreach header {{process} {P: process} {P : process} "P\n:\nprocess"} {
