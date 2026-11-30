@@ -1,0 +1,24 @@
+-- Module Name: VectorPipeline
+-- Company: Example Lab
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+--! @brief Width-adjustable pipeline boundary.
+entity VectorPipeline is
+  generic (
+    WIDTH : positive := (2 + 2) * 4; -- number of input bits
+    LABEL_TEXT : string := "-- protected ""quote""";
+    RESET_WORD : bit_vector(7 downto 0) := X"00";
+    EXTRA : natural := WIDTH-1
+  );
+  port (
+    CLK, CLK_B : in std_logic := '0'; -- clocks
+    DATA_X : in std_logic_vector(WIDTH-1 downto 0);
+    DATA_S : in signed(WIDTH - 1 downto 0);
+    DATA_U : out unsigned(WIDTH - 1 downto 0);
+    DATA_CUSTOM : out
+      lane_array(0 to WIDTH-1)
+  );
+end entity VectorPipeline;

@@ -174,4 +174,99 @@ set payload [comments [model [fixture psl {-- psl assert always ready;
 entity code_view is end entity;
 }]]]
 equal psl-directive [dict get $payload proof status] unsupported
+set fixtures [file join $core test experimental fixtures compatibility]
+set file [file join $fixtures vector_pipeline.vhd.fixture]
+set legacy ::aurig::core::analyze::vhdlscan
+set old [$legacy -in $file]
+set result [::vhdl_index::compatibility::scan $legacy 1 2008 evidence -in $file]
+equal vector-route [dict get $evidence route] experimental
+set entity [lindex [dict get $result entities] 0]
+equal expected-generics [dict get $entity generics] [list \
+    {name WIDTH type positive line 11 init {(2 + 2) * 4} comment {number of input bits}} \
+    {name LABEL_TEXT type string line 12 init {"-- protected ""quote"""} comment {number of input bits}} \
+    [dict create name RESET_WORD type {bit_vector(7 downto 0)} line 13 init {X"00"} comment {number of input bits}] \
+    {name EXTRA type natural line 14 init WIDTH-1}]
+equal expected-ports [dict get $entity ports] [list \
+    {name CLK mode in type std_logic line 17 init '0' comment clocks} \
+    {name CLK_B mode in type std_logic line 17 init '0' comment clocks} \
+    {name DATA_X mode in type {std_logic_vector(WIDTH-1 downto 0)} line 18 comment clocks} \
+    {name DATA_S mode in type {signed(WIDTH - 1 downto 0)} line 19 comment clocks} \
+    {name DATA_U mode out type {unsigned(WIDTH - 1 downto 0)} line 20} \
+    {name DATA_CUSTOM mode out type {lane_array(0 to WIDTH-1)} line 21}]
+dict set entity ports [lrange [dict get $entity ports] 1 end]
+dict set result entities [list $entity]
+dict unset old meta parsed_at
+dict unset result meta parsed_at
+equal exact-other-than-grouped-port $result $old
+
+set inline [exact_route inline [file join $fixtures inline_register.vhd.fixture]]
+set entity [lindex [dict get $inline entities] 0]
+equal inline-generic [dict get $entity generics] \
+    {{name LIMIT type natural line 6 init {(2 + (3 * 4))} comment {arithmetic depth}}}
+equal inline-port [dict get $entity ports] \
+    {{name Enable mode in type bit line 7 init '1' comment {active level}}}
+
+proc compare_refusal {label code reason} {
+    set path [fixture $label $code]
+    set baseline [$::legacy -in $path]
+    set result [::vhdl_index::compatibility::scan $::legacy 1 2008 diagnostic -in $path]
+    equal $label/route [dict get $diagnostic route] legacy
+    if {[string first $reason [dict get $diagnostic reasons]] < 0} {error [list $label $diagnostic]}
+    dict unset baseline meta parsed_at
+    dict unset result meta parsed_at
+    equal $label/fallback $result $baseline
+    puts [list REFUSED $label [dict get $diagnostic reasons]]
+}
+
+foreach {label reason body} {
+    scalar-range interface-type {generic (A : integer range 0 to 9);}
+    selected-default interface-default {generic (A : natural := work.constants.WIDTH);}
+    multiline-constraint interface-type {port (A : in bit_vector(7
+      downto 0));}
+    truncated-quoted interface-default {generic (Msg : string := "a,b");}
+    shadow-keyword interface-keyword-shadow {generic (Msg : string := "port (fake)");}
+    bad-default interface-default-syntax {generic (A : integer := (1 +));}
+    deep-default interface-default-syntax {generic (A : integer := (((((((((((((((((1))))))))))))))))));}
+    two-on-line interface-item-layout {port (A : in bit; B : out bit);}
+    split-group interface-name-anchor {generic (A,
+      B : natural);}
+    suffix-anchor interface-line-anchor {port (
+      DATA : in bit;
+      A : in bit
+      );}
+    same-anchor interface-line-anchor {port (
+      A : in bit;
+      A : in bit
+      );}
+} {
+    compare_refusal $label "entity control is\n  $body\nend entity;\n" $reason
+}
+set count 0
+foreach type {std_logic_vector signed unsigned lane_array} {
+    foreach bound {{WIDTH-1 downto 0} {0 to WIDTH - 1} {7 downto 0}} {
+        foreach default {8 {2+2} {((2 + 3)*4)}} {
+            foreach {before after} {{} {} {--! @brief vector input} {-- sampled}} {
+                foreach inline {0 1} {
+                    set code "entity combinations is\n  generic (WIDTH : positive := $default);\n"
+                    if {$inline} {
+                        append code "$before\n  port (A : in ${type}($bound)); $after\n"
+                        set line 4
+                    } else {
+                        append code "  port (\n$before\n    A : in ${type}($bound) $after\n  );\n"
+                        set line 5
+                    }
+                    append code "end entity;\n"
+                    set result [exact_route combination-$count [fixture combination $code]]
+                    set entity [lindex [dict get $result entities] 0]
+                    set item [dict create name A mode in type "${type}($bound)" line $line]
+                    if {$after ne {}} {dict set item comment sampled}
+                    equal combination-$count/port [dict get $entity ports] [list $item]
+                    incr count
+                }
+            }
+        }
+    }
+}
+equal generated-cases $count 144
+puts [list COMBINATORIAL-PASS $count [info patchlevel]]
 puts [list COMPATIBILITY-COMMENTS-PASS [info patchlevel]]

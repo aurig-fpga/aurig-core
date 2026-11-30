@@ -67,8 +67,10 @@ proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar} {
         dict set diagnostic reason source-path-changed
         return {}
     }
+    dict set diagnostic analysis_stages_us [dict get $model timing_us]
     set assessment [proof::project $model $path 1]
     unset model
+    dict set diagnostic projection_stages_us [dict get $assessment timings]
     dict set diagnostic projection_mode scanner-contract
     dict set diagnostic proof_us [expr {[clock clicks -microseconds] - $analyzed}]
     if {![dict get $assessment full_legacy_eligible]} {

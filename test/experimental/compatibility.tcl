@@ -177,16 +177,6 @@ end entity;}
     p : IN bit
   );
 end entity;}
-    compound-subtype interface-type-or-mode {entity e is
-  port (
-    p : in bit_vector(7 downto 0)
-  );
-end entity;}
-    expression interface-default {entity e is
-  generic (
-    N : integer := 1 + 2
-  );
-end entity;}
     interface-layout interface-item-layout {entity e is
   port (a : in bit; b : out bit);
 end entity;}

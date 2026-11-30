@@ -1,0 +1,8 @@
+-- Author: Example Lab
+-- Description: Registered control boundary.
+
+-- Conventional one-item lists.
+entity InlineRegister is
+  generic (LIMIT : natural := (2 + (3 * 4))); -- arithmetic depth
+  port (Enable : in bit := '1'); -- active level
+end InlineRegister;

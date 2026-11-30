@@ -438,7 +438,7 @@ proc ::vhdl_index::compatibility::proof::project {model path {full 0}} {
         set claims [dict merge $claims [dict get $profile fields]]
         set timing [dict merge $timing [dict get $profile timings]]
         dict set claims scanner_contract [dict get $profile contract]
-        foreach field {scanner_contract comments metadata attachment} {
+        foreach field {scanner_contract comments metadata attachment source_text interface_text} {
             if {![valid [dict get $claims $field]]} {lappend reasons $field}
         }
         set fullEligible [expr {$reasons eq {}}]

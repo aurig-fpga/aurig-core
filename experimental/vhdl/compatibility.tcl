@@ -5,6 +5,10 @@ namespace eval ::vhdl_index::compatibility {}
 source [file join [file dirname [info script]] compatibility_proof.tcl]
 source [file join [file dirname [info script]] compatibility_comments.tcl]
 source [file join [file dirname [info script]] compatibility_text.tcl]
+source [file join [file dirname [info script]] compatibility_interfaces.tcl]
+if {[info commands ::vhdl_index::bounded::parse] eq {}} {
+    source [file join [file dirname [info script]] bounded.tcl]
+}
 
 proc ::vhdl_index::compatibility::context_issue {source records selections} {
     if {$selections eq {}} {return {}}
@@ -15,83 +19,24 @@ proc ::vhdl_index::compatibility::context_issue {source records selections} {
         if {[dict get $row kind] eq "context"} {
             return [proof::issue unsupported context-reference $id]
         }
+        set first [proof::at $source $span]
+        set last [proof::at $source [list [lindex $span 1]]]
         if {![projection::whole_lines $source $records $span] ||
-            ([llength [dict get $row names]] == 1 && [proof::at $source $span] !=
-                [proof::at $source [list [lindex $span 1]]])} {
+            ([llength [dict get $row names]] == 1 && $first != $last)} {
             return [proof::issue unproved context-layout $id]
         }
-    }
-    return {}
-}
-
-# The frontend leaves the default expression opaque. Require one existing
-# lexical token whose spelling fits the legacy default capture.
-proc ::vhdl_index::compatibility::simple_default {source tape span} {
-    set index [lsearch -sorted -integer [dict get $tape starts] [lindex $span 0]]
-    if {$index < 0} {return 0}
-    lassign [::vhdl_index::lexer::token $tape $index] kind start end
-    if {$end != [lindex $span 1]} {return 0}
-    set value [::vhdl_index::slice $source $span]
-    switch -- $kind {
-        identifier {return [proof::basic_name $value]}
-        number {return [expr {[string trim $value 0123456789_] eq {}}]}
-        character {return [expr {$value in {'0' '1' 'U' 'X' 'Z' 'W' 'L' 'H' '-'}}]}
-    }
-    return 0
-}
-
-proc ::vhdl_index::compatibility::interface_issue {source tape records clause code} {
-    set span [dict get $clause span]
-    set id [dict get $clause occurrence_id]
-    set open [dict get $clause open_span]
-    set close [dict get $clause close_span]
-    set semi [dict get $clause semicolon_span]
-    set openLine [proof::at $source $open]
-    set closeLine [proof::at $source $close]
-    if {![projection::whole_lines $source $records $span] || [proof::at $source $span] != $openLine ||
-        [lindex $close 1] != [lindex $semi 0]} {
-        return [proof::issue unproved interface-layout $id]
-    }
-    set separators [dict get $clause separator_spans]
-    set index 0
-    set priorLine $openLine
-    foreach item [dict get $clause items] {
-        lassign [dict get $item span] start end
-        set line [proof::at $source [list $start]]
-        set separator [lindex $separators $index]
-        incr index
-        if {$separator ne {}} {set end [lindex $separator 1]}
-        if {$line <= $priorLine || $line >= $closeLine || $line != [proof::at $source [list $end]]
-            || ![projection::whole_lines $source $records [list $start $end]]} {
-            return [proof::issue unproved interface-item-layout [list $id [dict get $item span]]]
-        }
-        set priorLine $line
-        set mode [dict get $item mode_span]
-        if {[dict get $item explicit_class] ne {} ||
-            ![proof::basic_name [::vhdl_index::slice $source [dict get $item subtype_span]]] ||
-            ([dict get $clause kind] eq "port" &&
-                ($mode eq {} || [::vhdl_index::slice $source $mode] ne [dict get $item effective_mode])) ||
-            ([dict get $clause kind] eq "generic" && [dict get $item effective_mode] ne "in")} {
-            return [proof::issue unproved interface-type-or-mode [list $id [dict get $item span]]]
-        }
-        set default [dict get $item default_span]
-        if {$default ne {}} {
-            if {![simple_default $source $tape $default] ||
-                ($separator ne {} && [lindex $default 1] != [lindex $separator 0])} {
-                return [proof::issue unproved interface-default [list $id $default]]
+        # R-B qualified the declaration text of multi-name clauses without
+        # embedded comments. Trailing comments after the semicolon are safe.
+        for {set line $first} {$line < $last} {incr line} {
+            if {[dict exists $records $line]} {
+                return [proof::issue unproved context-comment-layout $id]
             }
         }
-        # The legacy line anchor uses the first substring match of this item.
-        # A prior match can include the suffix of another identifier.
-        set interval [projection::interval $source $code [list $start $end]]
-        if {![projection::item_anchor $code $interval $line]} {
-            return [proof::issue unproved interface-line-anchor [list $id [dict get $item span]]]
-        }
     }
     return {}
 }
 
-proc ::vhdl_index::compatibility::entity_issue {source tape records unit inventory textTimeVar} {
+proc ::vhdl_index::compatibility::entity_issue {source tape edition records unit inventory textTimeVar} {
     set id [dict get $unit occurrence_id]
     set header [dict get $unit header_span]
     set tail [dict get $unit terminator_span]
@@ -111,7 +56,9 @@ proc ::vhdl_index::compatibility::entity_issue {source tape records unit invento
     if {$clauses ne {}} {
         set started [clock clicks -microseconds]
         set code [projection::code_view $source $records [dict get $unit span]]
+        set problem [interface_text::keyword_issue $source $code $clauses]
         incr textTime [expr {[clock clicks -microseconds] - $started}]
+        if {$problem ne {}} {return $problem}
     }
     foreach clause $clauses {
         lassign [dict get $clause span] from to
@@ -124,7 +71,7 @@ proc ::vhdl_index::compatibility::entity_issue {source tape records unit invento
         }
         set previous $kind
         set cursor $to
-        set problem [interface_issue $source $tape $records $clause $code]
+        set problem [interface_text::clause_issue $source $tape $edition $records $clause $code textTime]
         if {$problem ne {}} {return $problem}
     }
     if {![projection::gap_empty $source $records $cursor [lindex $tail 0]]} {
@@ -154,6 +101,7 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
     }
     set tape [dict get $model tape]
     set textTime 0
+    set interfaceIds {}
     if {![proof::valid $commentProof]} {
         # Code extents from a refused inventory cannot prove layout or ownership.
     } elseif {[llength $units] > 1} {
@@ -164,7 +112,11 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         if {[dict get $unit kind] ne "entity"} {
             lappend issues [proof::issue unsupported design-unit $owner]
         } else {
-            set problem [entity_issue $source $tape $records $unit [dict get $interfaces $owner] textTime]
+            set entityInterfaces [dict get $interfaces $owner]
+            foreach clause [dict get $entityInterfaces rows] {
+                lappend interfaceIds [dict get $clause occurrence_id]
+            }
+            set problem [entity_issue $source $tape [dict get $model edition] $records $unit $entityInterfaces textTime]
             if {$problem ne {}} {lappend issues $problem}
         }
     }
@@ -191,8 +143,17 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         }
     }
     dict set fields attachment [proof::claim $attachment $attachmentIds $issues]
-    set timing [dict create comment_inventory_us [expr {$afterComments - $clock}]         metadata_us [expr {$afterMetadata - $afterComments}]         source_text_us $textTime scanner_layout_us [expr {$afterLayout - $afterMetadata - $textTime}]         attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
-    return [dict create contract [proof::claim [list scanner-contract] [list $id] $issues]         fields $fields timings $timing]
+    # Empty evidence follows the proved owner inventory. A missing row and
+    # a proved absence are distinct because profile runs after the root gate.
+    foreach field {interface_text source_text} {
+        dict set fields $field [proof::claim $interfaceIds $interfaceIds $issues]
+    }
+    set timing [dict create comment_inventory_us [expr {$afterComments - $clock}] \
+        metadata_us [expr {$afterMetadata - $afterComments}] source_text_us $textTime \
+        interface_proof_us [expr {$afterLayout - $afterMetadata - $textTime}] \
+        attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
+    return [dict create contract [proof::claim [list scanner-contract] [list $id] $issues] \
+        fields $fields timings $timing]
 }
 
 proc ::vhdl_index::compatibility::assemble {assessment result} {
