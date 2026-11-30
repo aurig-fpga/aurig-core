@@ -1,0 +1,17 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity deferred_process is
+  port (
+    a_i : in std_logic;
+    result_o : out std_logic
+  );
+end entity;
+
+architecture rtl of deferred_process is
+begin
+  p_copy : process (a_i)
+  begin
+    result_o <= a_i;
+  end process;
+end architecture rtl;

@@ -5,6 +5,7 @@ namespace eval ::vhdl_index::compatibility::architecture {
     namespace path ::vhdl_index::compatibility
 }
 source [file join [file dirname [info script]] compatibility_declarations.tcl]
+source [file join [file dirname [info script]] compatibility_assignments.tcl]
 
 proc ::vhdl_index::compatibility::architecture::pair {units} {
     return [expr {[llength $units] == 2 &&
@@ -93,6 +94,8 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     set declarationIds {}
     set declarationIssues $issues
     set bodyIssues $issues
+    set assignments {}
+    set assignmentIds {}
     if {$issues eq {}} {
         set start [clock clicks -microseconds]
         lassign [declarations_plan $model $view $source $records $section $owner] plan declarationIds problem
@@ -104,12 +107,21 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
             set declarations [declaration_rows $source $records [dict get $section code] $plan]
             dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
-        lassign [dict get $section concurrent] from to
-        if {![projection::gap_empty $source $records $from $to]} {
-            lappend bodyIssues [proof::issue unsupported architecture-body-content [list $from $to]]
+        set start [clock clicks -microseconds]
+        lassign [assignment_plan $model $source $view $records $section $owner] plan assignmentIds problem
+        dict set timings architecture_assignment_proof_us [expr {[clock clicks -microseconds] - $start}]
+        if {$problem ne {}} {
+            lappend bodyIssues $problem
+        } else {
+            set start [clock clicks -microseconds]
+            set assignments [assignment_rows $source [dict get $section code] $plan]
+            dict set timings architecture_assignment_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
     }
     dict set claims [concat $field declarations] [proof::claim $declarations $declarationIds $declarationIssues]
+    dict set claims [concat $field assignment_syntax] [proof::claim $assignments $assignmentIds $bodyIssues]
+    # The production scanner never writes assignment rows. A separately
+    # proved body and assignment inventory are required before that shape.
     foreach key {processes instantiations assignments generates blocks} {
         dict set claims [concat $field $key] [proof::claim {} [list $id] $bodyIssues]
     }

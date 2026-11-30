@@ -39,8 +39,9 @@ proc ::vhdl_index::compatibility::architecture::protected_issue {source tape ext
         if {$lexical ni {extended_identifier string bit_string << >>}} {continue}
         lassign [::vhdl_index::lexer::token $tape $at] _ start stop
         set span [list $start $stop]
-        if {$lexical in {extended_identifier << >>} ||
-            [regexp -nocase {\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 [::vhdl_index::slice $source $span]]} {
+        set spelling [::vhdl_index::slice $source $span]
+        if {$lexical in {extended_identifier << >>} || [string first : $spelling] >= 0 ||
+            [regexp -nocase {\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 $spelling]} {
             return [proof::issue unproved architecture-protected-text $span]
         }
     }
@@ -54,6 +55,7 @@ proc ::vhdl_index::compatibility::architecture::lexical_text {source code span} 
 }
 
 proc ::vhdl_index::compatibility::architecture::bounded_issue {source tape edition span entry reason} {
+    if {$entry eq "expression" && [interface_text::simple_default $source $tape $span]} {return {}}
     set problem [interface_text::payload_issue $source $tape $edition $span $entry default]
     if {$problem eq {}} {return {}}
     return [dict replace $problem reason $reason]

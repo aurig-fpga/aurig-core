@@ -27,6 +27,7 @@ proc scan {path {route experimental} {reason {}}} {
     set old ::aurig::core::analyze::vhdlscan
     set a [catch {$old -in $path} baseline bo]
     set b [catch {::vhdl_index::compatibility::scan $old 1 2008 diagnostic -in $path} active ao]
+    if {[dict get $diagnostic route] ne $route} {puts stderr [list OBSERVED $diagnostic]}
     check $path/route [dict get $diagnostic route] $route
     if {$reason ne {}} {
         if {[string first $reason [dict get $diagnostic reasons]] < 0} {error [list $path $diagnostic]}
@@ -104,3 +105,142 @@ subtype Bits is natural range 0 to WIDTH-1;
 type Array_Type is array (natural range <>) of bit;
 signal
 Late : Bits;}
+
+set fixtures [file join $core test experimental fixtures compatibility]
+set supported [file join $fixtures combinational.vhd.fixture]
+set result [scan $supported]
+set arch [lindex [dict get $result architectures] 0]
+check associated-name [dict get $arch entity] SELECTOR
+check body-text [dict get $arch body_section] {begin
+
+MIXED_SIGNAL <= (a_i and select_i) or (b_i and not select_i);
+result_o <= MIXED_SIGNAL and FIXED_VALUE;
+end rtl;}
+check assignment-placeholder [dict get $arch assignments] {}
+check blocks-absent [dict exists $arch blocks] 0
+
+proc project {path {limits {}}} {
+    set model [::vhdl_index::analyze_with_reader $path 2008 [::vhdl_index::limits $limits]]
+    return [::vhdl_index::compatibility::proof::project $model $path 1]
+}
+proc field {assessment name} {
+    set owner [lindex [dict get $assessment fields architectures occurrences] 0]
+    return [dict get $assessment fields [list architectures $owner $name]]
+}
+set assessment [project $supported]
+check public-assignment-proof [dict get [field $assessment assignments] status] complete-empty
+check native-assignment-proof [dict get [field $assessment assignment_syntax] status] complete-nonempty
+check exact-assignment [dict get [field $assessment assignment_syntax] rows] [list \
+    {lhs MIXED_SIGNAL rhs {(a_i and select_i) or (b_i and not select_i)} line 24} \
+    {lhs result_o rhs {MIXED_SIGNAL and FIXED_VALUE} line 25}]
+set path [file join $scratch arch-empty.vhd.fixture]
+set assessment [project $path]
+check no-concurrent-statements [dict get [field $assessment assignment_syntax] status] complete-empty
+check no-process-inventory [dict get [field $assessment processes] status] complete-empty
+check incomplete-tape [dict get [project $supported {tokens 16}] fields architectures status] unavailable
+scan [file join $fixtures deferred_process.vhd.fixture] legacy architecture-process_headers
+
+foreach {label body reason} {
+    one-line {architecture rtl of e is begin x <= '1'; end rtl;} {}
+    multiline {architecture
+  rtl
+  of E is
+  constant COUNT : natural :=
+    2 + 4;
+begin
+  x <=
+    (y and z);
+end architecture RTL;} {}
+    enum {architecture rtl of e is
+  type t is (Idle, ')');
+  type limits is range 1 to 10;
+  type data is array (0 to 3) of bit;
+begin end rtl;} {}
+    ordinary-literal {architecture rtl of e is
+  constant Msg : string := "data -- keep ""quoted""";
+begin end rtl;} {}
+    wrong-target {architecture rtl of other is begin end rtl;} architecture-association
+    wrong-end {architecture rtl of e is begin end architecture other;} owner-boundary
+    architecture-context {context work.other;
+architecture rtl of e is begin end rtl;} context-reference
+    extra-terminator-gap {architecture rtl of e is
+begin
+end architecture rtl   ;} architecture-sections
+    protected-shadow {architecture rtl of e is
+  constant Msg : string := "process begin end";
+begin end rtl;} architecture-protected-text
+    component {architecture rtl of e is
+  component child is end component;
+begin end rtl;} architecture-declaration-content
+    subprogram {architecture rtl of e is
+  function f return bit;
+begin end rtl;} architecture-declaration-content
+    instantiation {architecture rtl of e is
+begin
+  U : entity work.child;
+end rtl;} architecture-instantiations
+    generate {architecture rtl of e is
+begin
+  g : if true generate
+  end generate;
+end rtl;} architecture-generate
+    block {architecture rtl of e is
+begin
+  b : block is
+  begin
+  end block;
+end rtl;} architecture-block
+    conditional {architecture rtl of e is begin d <= a when c else b; end rtl;} architecture-assignment-form
+    selected {architecture rtl of e is begin with s select d <= a when '0', b when others; end rtl;} architecture-assignment-form
+    delayed {architecture rtl of e is begin d <= a after 1 ns; end rtl;} architecture-assignment-form
+    labelled {architecture rtl of e is begin l : d <= a; end rtl;} architecture-assignment-form
+    postponed {architecture rtl of e is begin postponed d <= a; end rtl;} architecture-assignment-form
+    missing-semicolon {architecture rtl of e is
+begin
+  d <= a
+end rtl;} architecture-concurrent_signal_assignments
+} {
+    set path [fixture $label "entity e is end entity;\n$body"]
+    if {$reason eq {}} {
+        scan $path
+    } else {
+        set output [scan $path legacy $reason]
+        puts [list FALLBACK $label $reason]
+    }
+}
+set saved [pwd]
+cd $scratch
+set result [scan ./arch-empty.vhd.fixture]
+cd $saved
+check incoming-path [dict get [lindex [dict get $result architectures] 0] file] ./arch-empty.vhd.fixture
+check normalized-path [dict get $result meta file] [file normalize [file join $scratch arch-empty.vhd.fixture]]
+
+set count 0
+foreach ending {{end rtl;} {end architecture RTL;} {end;}} {
+    foreach polarity {inverted passthrough} {
+        foreach label {signal constant} {
+            foreach names {{A} {A, B}} {
+                foreach layout {same next} {
+                    foreach note {{} {-- item description}} {
+                        set decl "${label} $names : bit := '0';"
+                        if {$layout eq "same"} {
+                            set initial "architecture rtl of E is $decl $note"
+                            set line 2
+                        } else {
+                            set initial "architecture rtl of E is\n  $decl $note"
+                            set line 3
+                        }
+                        set expression [expr {$polarity eq "inverted" ? "not A" : "A"}]
+                        set result [scan [fixture combination "entity e is end entity;\n$initial\nbegin\n  q <= $expression;\n$ending"]]
+                        set decls [dict get [lindex [dict get $result architectures] 0] declarations]
+                        check combination-line [lmap_test $decls line] [lrepeat [llength [split $names ,]] $line]
+                        check combination-name [lmap_test $decls name] [split [string map {" " {}} $names] ,]
+                        incr count
+                    }
+                }
+            }
+        }
+    }
+}
+check generated-count $count 96
+puts [list ARCHITECTURE-COMPATIBILITY-PASS [info patchlevel] $count]
