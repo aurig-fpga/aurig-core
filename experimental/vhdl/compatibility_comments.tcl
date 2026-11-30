@@ -62,3 +62,56 @@ proc ::vhdl_index::compatibility::comments::inventory {model} {
     }
     return [dict create proof [claim $public $occurrences $issues] records $records public $public]
 }
+
+proc ::vhdl_index::compatibility::comments::metadata {public} {
+    set result {}
+    if {$public ne {}} {
+        dict set result comments line $public
+        ::aurig::core::analyze::parse_header_metadata result
+    }
+    return [get $result metadata]
+}
+
+proc ::vhdl_index::compatibility::comments::entity {public line} {
+    set ordered {}
+    for {set i 1} {$i <= 10} {incr i} {
+        set previous [expr {$line - $i}]
+        if {![dict exists $public $previous]} {break}
+        set text [dict get $public $previous comment]
+        if {[regexp {^[-=*]{5,}} $text]} {continue}
+        if {![regexp {^[*@]} $text] && [string length [string trim $text]] <= 5} {break}
+        lappend ordered $text
+    }
+    return [join [lreverse $ordered] " "]
+}
+
+proc ::vhdl_index::compatibility::comments::member {public line} {
+    for {set i 0} {$i <= 2} {incr i} {
+        set previous [expr {$line - $i}]
+        if {![dict exists $public $previous]} {continue}
+        set text [string trim [dict get $public $previous comment]]
+        if {$text eq {} || [regexp {^[-=*]{5,}} $text]} {continue}
+        regexp {^\*?\s*(.*)$} $text -> text
+        return $text
+    }
+    return {}
+}
+
+# Source before a proved line comment is the scanner's code prefix.
+proc ::vhdl_index::compatibility::comments::code_end {records line end} {
+    if {[dict exists $records $line]} {
+        return [expr {min($end, [lindex [dict get $records $line span] 0])}]
+    }
+    return $end
+}
+
+proc ::vhdl_index::compatibility::comments::ascii_code {source records} {
+    if {[string is ascii [dict get $source text]]} {return 1}
+    set previous 0
+    dict for {line record} $records {
+        lassign [dict get $record span] start end
+        if {![string is ascii [::vhdl_index::slice $source [list $previous $start]]]} {return 0}
+        set previous $end
+    }
+    return [string is ascii [::vhdl_index::slice $source [list $previous [dict get $source length]]]]
+}

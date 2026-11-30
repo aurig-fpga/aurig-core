@@ -153,13 +153,8 @@ entity q is end entity;}
     dangling unowned-context {library extra;}
     contextual-layout context-layout {library L; use L.P.all;
 entity e is end entity;}
-    comments comments-or-header {-- Author: Example Person
--- Description: Example header
-entity e is
-  port (
-    A : in bit -- Example member
-  );
-end entity;}
+    block-comments block-comment {/* no legacy representation */
+entity e is end entity;}
     locals entity-local-content {entity e is signal local : bit; end entity;}
     local-use entity-local-content {entity e is use work.pkg.all; end entity;}
     statements entity-local-content {entity e is begin assert false; end entity;}
@@ -218,7 +213,7 @@ proc replace_then_scan {args} {
     fixture changed {entity new_snapshot is end entity;}
     return [counted_legacy {*}$args]
 }
-set change [fixture changed "-- documented source\nentity old_snapshot is end entity;"]
+set change [fixture changed "/* unsupported comment */\nentity old_snapshot is end entity;"]
 set legacyCalls 0
 set updated [::vhdl_index::compatibility::scan replace_then_scan 1 2008 evidence -in $change]
 observed_route replacement legacy 1

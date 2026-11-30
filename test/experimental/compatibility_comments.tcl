@@ -66,4 +66,90 @@ set directive [comments [model [fixture directive {`protect
 -- only line comment
 }]]]
 equal directive-proof [dict get $directive proof status] unsupported
+proc member_comments {items} {
+    set result {}
+    foreach row $items {
+        set comment {}
+        if {[dict exists $row comment]} {set comment [dict get $row comment]}
+        lappend result $comment
+    }
+    return $result
+}
+
+proc exact_route {name path {edition 2008}} {
+    set old [::aurig::core::analyze::vhdlscan -in $path]
+    set routed [::vhdl_index::compatibility::scan ::aurig::core::analyze::vhdlscan 1 $edition evidence -in $path]
+    equal $name/route [dict get $evidence route] experimental
+    foreach value [list $old $routed] {
+        if {![regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [dict get $value meta parsed_at]]} {
+            error "Invalid parsed_at in $name"
+        }
+    }
+    dict unset old meta parsed_at
+    dict unset routed meta parsed_at
+    equal $name/dictionary $routed $old
+    return $routed
+}
+
+set only [exact_route comments-only $commentFile]
+equal absent-header [dict exists $only metadata] 0
+equal absent-comments [dict exists [exact_route empty [fixture empty-route {}]] comments] 0
+set file [fixture attached {-- Author: Ada
+-- Description: Synchronous "pipeline"
+-- Notes: first note
+-- another note
+-- ----------
+-- Company: ignored
+
+library work; -- ordinary context note
+-- ====-----
+--! @brief Entity documentation
+entity ctrl is -- inline entity
+  generic (
+    Count : natural := 3; --* number of cycles
+    Buf : bit := '0'
+  );
+  port (
+
+    Clk : in bit; --
+    -- @param Data data input
+    Data : in bit
+  );
+end ctrl; -- last
+}]
+set result [exact_route documented $file]
+equal metadata [dict get $result metadata] {author Ada description {Synchronous "pipeline". first note another note}}
+set entity [lindex [dict get $result entities] 0]
+equal entity-comment [dict get $entity comment] {ordinary context note @brief Entity documentation}
+equal generic-comments [member_comments [dict get $entity generics]] {{number of cycles} {number of cycles}}
+equal port-comments [member_comments [dict get $entity ports]] {{} {@param Data data input}}
+set file [fixture lines "[string repeat \n 49]-- Company: boundary\n-- Project: too late\n"]
+equal first-50 [dict get [exact_route first-50 $file] metadata] {company boundary}
+set file [fixture documented-rb {-- Author: Example Person
+-- Description: Example header
+entity e is
+  port (
+    A : in bit -- Example member
+  );
+end entity;}]
+exact_route documented-rb $file
+set file [fixture lookback "[string repeat "-- first documentation\n" 11]entity bounds is end entity;"]
+set result [exact_route lookback $file]
+equal ten-previous-lines [dict get [lindex [dict get $result entities] 0] comment] \
+    [join [lrepeat 10 {first documentation}] " "]
+set file [fixture empty-before {-- longer documentation
+--
+entity boundaries is
+  port (
+    -- member documentation
+
+    A : in bit; --
+    B : out bit
+  );
+end entity;
+}]
+set result [exact_route empty-and-blank $file]
+set entity [lindex [dict get $result entities] 0]
+equal empty-breaks-entity [dict exists $entity comment] 0
+equal blank-transparent-to-item [member_comments [dict get $entity ports]] {{member documentation} {}}
 puts [list COMPATIBILITY-COMMENTS-PASS [info patchlevel]]
