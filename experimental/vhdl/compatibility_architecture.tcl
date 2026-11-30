@@ -4,6 +4,7 @@
 namespace eval ::vhdl_index::compatibility::architecture {
     namespace path ::vhdl_index::compatibility
 }
+source [file join [file dirname [info script]] compatibility_declarations.tcl]
 
 proc ::vhdl_index::compatibility::architecture::pair {units} {
     return [expr {[llength $units] == 2 &&
@@ -77,28 +78,42 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
         set start [clock clicks -microseconds]
         set section [sections $source [dict get $model tape] $records $unit $region]
         dict set timings architecture_sections_us [expr {[clock clicks -microseconds] - $start}]
-        if {$section eq {}} {lappend issues [proof::issue unproved architecture-sections $span]}
+        if {$section eq {}} {
+            lappend issues [proof::issue unproved architecture-sections $span]
+        } else {
+            set problem [protected_issue $source [dict get $model tape] $span]
+            if {$problem ne {}} {lappend issues $problem}
+        }
     }
     set claims {}
     set sectionsClaim {}
     if {$section ne {}} {set sectionsClaim [dict remove $section code]}
     dict set claims [concat $field sections] [proof::claim $sectionsClaim [list $id] $issues]
     set declarations {}
-    set contentIssues {}
+    set declarationIds {}
+    set declarationIssues $issues
+    set bodyIssues $issues
     if {$issues eq {}} {
-        foreach {side why} {declarative architecture-declaration-content concurrent architecture-body-content} {
-            lassign [dict get $section $side] from to
-            if {![projection::gap_empty $source $records $from $to]} {
-                lappend contentIssues [proof::issue unsupported $why [list $from $to]]
-            }
+        set start [clock clicks -microseconds]
+        lassign [declarations_plan $model $view $source $records $section $owner] plan declarationIds problem
+        dict set timings architecture_declaration_proof_us [expr {[clock clicks -microseconds] - $start}]
+        if {$problem ne {}} {
+            lappend declarationIssues $problem
+        } else {
+            set start [clock clicks -microseconds]
+            set declarations [declaration_rows $source $records [dict get $section code] $plan]
+            dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
+        }
+        lassign [dict get $section concurrent] from to
+        if {![projection::gap_empty $source $records $from $to]} {
+            lappend bodyIssues [proof::issue unsupported architecture-body-content [list $from $to]]
         }
     }
-    set issues [concat $issues $contentIssues]
-    # Complete emptiness requires the proved section geometry and an
-    # exhausted native interval, even when a query returns zero rows.
-    foreach key {declarations processes instantiations assignments generates blocks} {
-        dict set claims [concat $field $key] [proof::claim {} [list $id] $issues]
+    dict set claims [concat $field declarations] [proof::claim $declarations $declarationIds $declarationIssues]
+    foreach key {processes instantiations assignments generates blocks} {
+        dict set claims [concat $field $key] [proof::claim {} [list $id] $bodyIssues]
     }
+    set issues [concat $declarationIssues $bodyIssues]
     if {$issues eq {}} {
         set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes {} instantiations {} assignments {} generates {}]
         set result [list $item]
