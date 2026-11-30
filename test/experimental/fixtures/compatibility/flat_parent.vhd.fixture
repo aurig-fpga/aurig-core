@@ -1,0 +1,39 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity flat_parent is
+    port (
+        clk_i : in std_logic;
+        a_i : in std_logic;
+        b_i : in std_logic;
+        q_o : out std_logic
+    );
+end entity;
+
+architecture rtl of flat_parent is
+    signal sampled : std_logic;
+    signal output_a : std_logic;
+begin
+    -- Readable process control before the instances.
+    Sample : process (clk_i)
+    begin
+        if rising_edge(clk_i) then
+            sampled <= a_i;
+        end if;
+    end process Sample;
+
+    -- Qualified library and architecture spelling.
+    U_first : entity work.leaf_gate(rtl)
+        generic map (ACTIVE_LEVEL => '1', INACTIVE_LEVEL => '0')
+        port map (a_i => sampled, b_i => b_i, q_o => output_a);
+
+    U_second : entity work.leaf_gate
+        generic map ('1', '0')
+        port map (a_i, b_i, open);
+
+    -- Unresolved target remains a lexical dependency.
+    U_missing : entity work.unavailable_gate
+        port map (a_i => sampled, q_o => open);
+
+    q_o <= output_a;
+end architecture rtl;

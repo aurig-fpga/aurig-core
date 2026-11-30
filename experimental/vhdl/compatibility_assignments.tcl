@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2024-2026 LogiMentor S.r.l.
 
-proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner processes} {
+proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner processes instances} {
     set tape [dict get $model tape]
-    foreach capability {instantiations concurrent_assertions concurrent_procedure_calls
-            component_declarations concurrent_signal_assignments} {
+    foreach capability {concurrent_assertions concurrent_procedure_calls concurrent_signal_assignments} {
         set outcome [::vhdl_index::query::direct $view $owner $capability]
         if {![complete $outcome]} {
             set status [expr {[dict get $outcome availability] eq "proved" ? "partial" : "unavailable"}]
@@ -56,7 +55,9 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
         lappend occurrences $id
     }
     set ordered $entries
-    if {$processes ne {}} {set ordered [lsort -integer -index 0 [concat $entries $processes]]}
+    if {$processes ne {} || $instances ne {}} {
+        set ordered [lsort -integer -index 0 [concat $entries $processes $instances]]
+    }
     set problem [partition $source $records $tape [dict get $section concurrent] $ordered architecture-body-content]
     if {$problem ne {}} {return [list {} {} $problem]}
     return [list $entries $occurrences {}]

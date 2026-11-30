@@ -7,6 +7,8 @@ namespace eval ::vhdl_index::compatibility::architecture {
 source [file join [file dirname [info script]] compatibility_declarations.tcl]
 source [file join [file dirname [info script]] compatibility_assignments.tcl]
 source [file join [file dirname [info script]] compatibility_processes.tcl]
+source [file join [file dirname [info script]] compatibility_components.tcl]
+source [file join [file dirname [info script]] compatibility_instances.tcl]
 
 proc ::vhdl_index::compatibility::architecture::pair {units} {
     return [expr {[llength $units] == 2 &&
@@ -120,7 +122,12 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     set processes {}
     set processIds {}
     set processPlan {}
+    set instances {}
+    set instanceIds {}
     if {$issues eq {}} {
+        set code [dict get $section code]
+        lassign [components_plan $model $view $source $code $field $owner timings] componentClaims componentIssues
+        set claims [dict merge $claims $componentClaims]
         set start [clock clicks -microseconds]
         lassign [declarations_plan $model $view $source $records $section $owner] plan declarationIds problem
         dict set timings architecture_declaration_proof_us [expr {[clock clicks -microseconds] - $start}]
@@ -131,12 +138,19 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
             set declarations [declaration_rows $source $records [dict get $section code] $plan]
             dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
+        lappend declarationIssues {*}$componentIssues
         lassign [processes_plan $model $view $source $records $owner [dict get $section code] timings] processPlan processIds problem
         if {$problem ne {}} {
             lappend bodyIssues $problem
         } else {
+            lassign [instances_plan $model $view $source $records $section $field $owner $processPlan timings] \
+                instances instancePlan instanceIds mapClaims problem
+            set claims [dict merge $claims $mapClaims]
+            if {$problem ne {}} {lappend bodyIssues $problem}
+        }
+        if {$bodyIssues eq {}} {
             set start [clock clicks -microseconds]
-            lassign [assignment_plan $model $source $view $records $section $owner $processPlan] plan assignmentIds problem
+            lassign [assignment_plan $model $source $view $records $section $owner $processPlan $instancePlan] plan assignmentIds problem
             dict set timings architecture_assignment_proof_us [expr {[clock clicks -microseconds] - $start}]
             if {$problem ne {}} {
                 lappend bodyIssues $problem
@@ -166,13 +180,14 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
         dict set claims [concat $field [list processes $pid sequential_syntax]] \
             [proof::claim $statements $statementIds $bodyIssues]
     }
+    dict set claims [concat $field instantiations] [proof::claim $instances $instanceIds $bodyIssues]
     # Scanner-compatible assignments remain an empty public placeholder.
-    foreach key {instantiations assignments generates blocks} {
+    foreach key {assignments generates blocks} {
         dict set claims [concat $field $key] [proof::claim {} [list $id] $bodyIssues]
     }
     set issues [concat $declarationIssues $bodyIssues]
     if {$issues eq {}} {
-        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes $processes instantiations {} assignments {} generates {}]
+        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes $processes instantiations $instances assignments {} generates {}]
         set result [list $item]
     }
     dict set claims architectures [proof::claim $result [list $id] $issues]

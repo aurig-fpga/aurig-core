@@ -181,8 +181,8 @@ begin end rtl;} architecture-declaration-content
 begin end rtl;} architecture-declaration-content
     instantiation {architecture rtl of e is
 begin
-  U : entity work.child;
-end rtl;} architecture-instantiations
+  U : configuration work.child;
+end rtl;} instance-header
     generate {architecture rtl of e is
 begin
   g : if true generate

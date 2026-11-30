@@ -132,8 +132,8 @@ foreach {name process reason} {
     process-shadow {resultprocess <= x;
         p: process (clk) begin null; end process;} architecture-process-shadow
     unresolved-block {b: block is begin p: process begin null; end process; end block;} architecture-block
-    unresolved-instance {u: entity work.child;
-        process begin null; end process;} architecture-instantiations
+    unresolved-instance {u: configuration work.child;
+        process begin null; end process;} instance-header
     unresolved-generate {g: if true generate
         process begin null; end process;
         end generate;} architecture-generate
