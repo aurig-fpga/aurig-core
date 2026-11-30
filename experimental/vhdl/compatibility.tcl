@@ -3,6 +3,7 @@
 
 namespace eval ::vhdl_index::compatibility {}
 source [file join [file dirname [info script]] compatibility_proof.tcl]
+source [file join [file dirname [info script]] compatibility_comments.tcl]
 
 proc ::vhdl_index::compatibility::first_line_start {source offset} {
     return [lindex [dict get $source line_starts] [expr {[proof::at $source [list $offset]] - 1}]]
