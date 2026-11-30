@@ -42,6 +42,9 @@ proc ::vhdl_index::compatibility::comments::inventory {model} {
                     lassign [::vhdl_index::next_position $source $start lineCursor] line column
                     set original [::vhdl_index::slice $source $span]
                     set comment [string trim [string range $original 2 end]]
+                    if {[regexp -nocase {^psl(?:[ \t]|$)} $comment]} {
+                        lappend issues [issue unsupported comment-directive $span]
+                    }
                     regexp {^[*+!]\s*(.*)$} $comment -> comment
                     set lineStart [expr {$start - $column}]
                     set trailing [expr {[string trim [::vhdl_index::slice $source [list $lineStart $start]]] ne {}}]
@@ -95,14 +98,6 @@ proc ::vhdl_index::compatibility::comments::member {public line} {
         return $text
     }
     return {}
-}
-
-# Source before a proved line comment is the scanner's code prefix.
-proc ::vhdl_index::compatibility::comments::code_end {records line end} {
-    if {[dict exists $records $line]} {
-        return [expr {min($end, [lindex [dict get $records $line span] 0])}]
-    }
-    return $end
 }
 
 proc ::vhdl_index::compatibility::comments::ascii_code {source records} {

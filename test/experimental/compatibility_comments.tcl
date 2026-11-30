@@ -152,4 +152,26 @@ set result [exact_route empty-and-blank $file]
 set entity [lindex [dict get $result entities] 0]
 equal empty-breaks-entity [dict exists $entity comment] 0
 equal blank-transparent-to-item [member_comments [dict get $entity ports]] {{member documentation} {}}
+set file [fixture code-projection {-- Author: Ada
+entity code_view is
+  port (
+    -- Signal spelled Sample : in bit
+    Sample : in bit -- samples stay attached
+  );
+end entity;
+}]
+set result [exact_route code-projection $file]
+set entity [lindex [dict get $result entities] 0]
+equal exact-line-and-comment [dict get $entity ports] \
+    {{name Sample mode in type bit line 5 comment {samples stay attached}}}
+set native [model $file]
+set source [dict get $native snapshot]
+set records [dict get [comments $native] records]
+set view [::vhdl_index::compatibility::projection::code_view $source $records \
+    [list 0 [dict get $source length]]]
+equal scanner-physical-lines [dict get $view text] "\nentity code_view is\nport (\n\nSample : in bit\n);\nend entity;\n"
+set payload [comments [model [fixture psl {-- psl assert always ready;
+entity code_view is end entity;
+}]]]
+equal psl-directive [dict get $payload proof status] unsupported
 puts [list COMPATIBILITY-COMMENTS-PASS [info patchlevel]]

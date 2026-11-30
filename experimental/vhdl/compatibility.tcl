@@ -4,40 +4,7 @@
 namespace eval ::vhdl_index::compatibility {}
 source [file join [file dirname [info script]] compatibility_proof.tcl]
 source [file join [file dirname [info script]] compatibility_comments.tcl]
-
-proc ::vhdl_index::compatibility::first_line_start {source offset} {
-    return [lindex [dict get $source line_starts] [expr {[proof::at $source [list $offset]] - 1}]]
-}
-
-# Legacy consumes entire physical lines after a root match.
-proc ::vhdl_index::compatibility::whole_lines {source records span} {
-    lassign $span start end
-    set text [dict get $source text]
-    set lineEnd [string first "\n" $text $end]
-    if {$lineEnd < 0} {set lineEnd [dict get $source length]}
-    set lineEnd [comments::code_end $records [proof::at $source [list $end]] $lineEnd]
-    return [expr {[string trim [::vhdl_index::slice $source [list [first_line_start $source $start] $start]]] eq {}
-        && [string trim [::vhdl_index::slice $source [list $end $lineEnd]]] eq {}}]
-}
-
-proc ::vhdl_index::compatibility::gap_empty {source records start end} {
-    if {$records eq {}} {
-        return [expr {[string trim [::vhdl_index::slice $source [list $start $end]]] eq {}}]
-    }
-    set starts [dict get $source line_starts]
-    set line [proof::at $source [list $start]]
-    while {$start < $end} {
-        set next [lindex $starts $line]
-        if {$next eq {}} {set next $end}
-        set tail [comments::code_end $records $line [expr {min($end, $next)}]]
-        if {$start < $tail && [string trim [::vhdl_index::slice $source [list $start $tail]]] ne {}} {
-            return 0
-        }
-        set start $next
-        incr line
-    }
-    return 1
-}
+source [file join [file dirname [info script]] compatibility_text.tcl]
 
 proc ::vhdl_index::compatibility::context_issue {source records selections} {
     if {$selections eq {}} {return {}}
@@ -48,7 +15,7 @@ proc ::vhdl_index::compatibility::context_issue {source records selections} {
         if {[dict get $row kind] eq "context"} {
             return [proof::issue unsupported context-reference $id]
         }
-        if {![whole_lines $source $records $span] ||
+        if {![projection::whole_lines $source $records $span] ||
             ([llength [dict get $row names]] == 1 && [proof::at $source $span] !=
                 [proof::at $source [list [lindex $span 1]]])} {
             return [proof::issue unproved context-layout $id]
@@ -73,7 +40,7 @@ proc ::vhdl_index::compatibility::simple_default {source tape span} {
     return 0
 }
 
-proc ::vhdl_index::compatibility::interface_issue {source tape records clause entityStart} {
+proc ::vhdl_index::compatibility::interface_issue {source tape records clause code} {
     set span [dict get $clause span]
     set id [dict get $clause occurrence_id]
     set open [dict get $clause open_span]
@@ -81,14 +48,13 @@ proc ::vhdl_index::compatibility::interface_issue {source tape records clause en
     set semi [dict get $clause semicolon_span]
     set openLine [proof::at $source $open]
     set closeLine [proof::at $source $close]
-    if {![whole_lines $source $records $span] || [proof::at $source $span] != $openLine ||
+    if {![projection::whole_lines $source $records $span] || [proof::at $source $span] != $openLine ||
         [lindex $close 1] != [lindex $semi 0]} {
         return [proof::issue unproved interface-layout $id]
     }
     set separators [dict get $clause separator_spans]
     set index 0
     set priorLine $openLine
-    set text [dict get $source text]
     foreach item [dict get $clause items] {
         lassign [dict get $item span] start end
         set line [proof::at $source [list $start]]
@@ -96,7 +62,7 @@ proc ::vhdl_index::compatibility::interface_issue {source tape records clause en
         incr index
         if {$separator ne {}} {set end [lindex $separator 1]}
         if {$line <= $priorLine || $line >= $closeLine || $line != [proof::at $source [list $end]]
-            || ![whole_lines $source $records [list $start $end]]} {
+            || ![projection::whole_lines $source $records [list $start $end]]} {
             return [proof::issue unproved interface-item-layout [list $id [dict get $item span]]]
         }
         set priorLine $line
@@ -117,21 +83,21 @@ proc ::vhdl_index::compatibility::interface_issue {source tape records clause en
         }
         # The legacy line anchor uses the first substring match of this item.
         # A prior match can include the suffix of another identifier.
-        set snippet [::vhdl_index::slice $source [list $start $end]]
-        if {[string first $snippet $text $entityStart] != $start} {
+        set interval [projection::interval $source $code [list $start $end]]
+        if {![projection::item_anchor $code $interval $line]} {
             return [proof::issue unproved interface-line-anchor [list $id [dict get $item span]]]
         }
     }
     return {}
 }
 
-proc ::vhdl_index::compatibility::entity_issue {source tape records unit inventory} {
+proc ::vhdl_index::compatibility::entity_issue {source tape records unit inventory textTimeVar} {
     set id [dict get $unit occurrence_id]
     set header [dict get $unit header_span]
     set tail [dict get $unit terminator_span]
     set ending [::vhdl_index::slice $source $tail]
-    set start [lindex $header 0]
-    if {![whole_lines $source $records [dict get $unit span]] ||
+    upvar 1 $textTimeVar textTime
+    if {![projection::whole_lines $source $records [dict get $unit span]] ||
         [proof::at $source $header] != [proof::at $source [list [lindex $header 1]]] ||
         [string first "\n" $ending] >= 0 ||
         [string equal -nocase [string trim [string trimright $ending {;}]] end] ||
@@ -140,9 +106,16 @@ proc ::vhdl_index::compatibility::entity_issue {source tape records unit invento
     }
     set cursor [lindex $header 1]
     set previous {}
-    foreach clause [dict get $inventory rows] {
+    set clauses [dict get $inventory rows]
+    set code {}
+    if {$clauses ne {}} {
+        set started [clock clicks -microseconds]
+        set code [projection::code_view $source $records [dict get $unit span]]
+        incr textTime [expr {[clock clicks -microseconds] - $started}]
+    }
+    foreach clause $clauses {
         lassign [dict get $clause span] from to
-        if {![gap_empty $source $records $cursor $from]} {
+        if {![projection::gap_empty $source $records $cursor $from]} {
             return [proof::issue unproved entity-local-content [list $id $cursor $from]]
         }
         set kind [dict get $clause kind]
@@ -151,10 +124,10 @@ proc ::vhdl_index::compatibility::entity_issue {source tape records unit invento
         }
         set previous $kind
         set cursor $to
-        set problem [interface_issue $source $tape $records $clause $start]
+        set problem [interface_issue $source $tape $records $clause $code]
         if {$problem ne {}} {return $problem}
     }
-    if {![gap_empty $source $records $cursor [lindex $tail 0]]} {
+    if {![projection::gap_empty $source $records $cursor [lindex $tail 0]]} {
         return [proof::issue unproved entity-local-content [list $id $cursor [lindex $tail 0]]]
     }
     return {}
@@ -180,6 +153,7 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         lappend issues [proof::issue unproved source-encoding-or-geometry $id]
     }
     set tape [dict get $model tape]
+    set textTime 0
     if {![proof::valid $commentProof]} {
         # Code extents from a refused inventory cannot prove layout or ownership.
     } elseif {[llength $units] > 1} {
@@ -190,7 +164,7 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         if {[dict get $unit kind] ne "entity"} {
             lappend issues [proof::issue unsupported design-unit $owner]
         } else {
-            set problem [entity_issue $source $tape $records $unit [dict get $interfaces $owner]]
+            set problem [entity_issue $source $tape $records $unit [dict get $interfaces $owner] textTime]
             if {$problem ne {}} {lappend issues $problem}
         }
     }
@@ -217,7 +191,7 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         }
     }
     dict set fields attachment [proof::claim $attachment $attachmentIds $issues]
-    set timing [dict create comment_inventory_us [expr {$afterComments - $clock}]         metadata_us [expr {$afterMetadata - $afterComments}]         scanner_layout_us [expr {$afterLayout - $afterMetadata}]         attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
+    set timing [dict create comment_inventory_us [expr {$afterComments - $clock}]         metadata_us [expr {$afterMetadata - $afterComments}]         source_text_us $textTime scanner_layout_us [expr {$afterLayout - $afterMetadata - $textTime}]         attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
     return [dict create contract [proof::claim [list scanner-contract] [list $id] $issues]         fields $fields timings $timing]
 }
 
