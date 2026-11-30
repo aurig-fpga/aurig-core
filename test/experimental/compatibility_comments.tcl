@@ -206,6 +206,23 @@ equal inline-generic [dict get $entity generics] \
 equal inline-port [dict get $entity ports] \
     {{name Enable mode in type bit line 7 init '1' comment {active level}}}
 
+set file [fixture selected-default {entity constants_demo is
+  generic (
+    WIDTH : natural := work.constants.WIDTH;
+    FACTOR : real := 1.25;
+    TAG : string := "data,control.txt"
+  );
+  port (DATA_IN : in std_logic_vector(work.constants.WIDTH-1 downto 0));
+end entity;
+}]
+set result [exact_route selected-default $file]
+set entity [lindex [dict get $result entities] 0]
+equal exact-selected-default [dict get [lindex [dict get $entity generics] 0] init] work.constants.WIDTH
+equal exact-real-default [dict get [lindex [dict get $entity generics] 1] init] 1.25
+equal exact-quoted-punctuation [dict get [lindex [dict get $entity generics] 2] init] {"data,control.txt"}
+equal exact-selected-bound [dict get [lindex [dict get $entity ports] 0] type] \
+    {std_logic_vector(work.constants.WIDTH-1 downto 0)}
+
 proc compare_refusal {label code reason} {
     set path [fixture $label $code]
     set baseline [$::legacy -in $path]
@@ -220,10 +237,9 @@ proc compare_refusal {label code reason} {
 
 foreach {label reason body} {
     scalar-range interface-type {generic (A : integer range 0 to 9);}
-    selected-default interface-default {generic (A : natural := work.constants.WIDTH);}
     multiline-constraint interface-type {port (A : in bit_vector(7
       downto 0));}
-    truncated-quoted interface-default {generic (Msg : string := "a,b");}
+    truncated-quoted interface-default {generic (Msg : string := "a&b");}
     shadow-keyword interface-keyword-shadow {generic (Msg : string := "port (fake)");}
     bad-default interface-default-syntax {generic (A : integer := (1 +));}
     deep-default interface-default-syntax {generic (A : integer := (((((((((((((((((1))))))))))))))))));}

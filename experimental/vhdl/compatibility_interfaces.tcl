@@ -27,7 +27,7 @@ proc ::vhdl_index::compatibility::interface_text::subtype_issue {source tape edi
     if {[proof::basic_name $value]} {return {}}
     # Check the scanner's text envelope for a single parenthesized range.
     # The native subtype owns the extent and bounded grammar proves the range.
-    if {![regexp {^([A-Za-z][A-Za-z0-9_]*)\([A-Za-z0-9_'" +*/-]+\)$} $value]} {
+    if {![regexp {^[A-Za-z][A-Za-z0-9_]*\([A-Za-z0-9_'" *+,./-]+\)$} $value]} {
         return [proof::issue unproved interface-type $span]
     }
     lassign [::vhdl_index::bounded::interval $tape $span] first last
@@ -44,7 +44,8 @@ proc ::vhdl_index::compatibility::interface_text::subtype_issue {source tape edi
 proc ::vhdl_index::compatibility::interface_text::default_issue {source tape edition span separator} {
     if {$span eq {}} {return {}}
     set value [::vhdl_index::slice $source $span]
-    if {![regexp {^[A-Za-z0-9_'" =><+*/()-]+$} $value] ||
+    # The scanner class includes ASCII * through /, including comma and dot.
+    if {![regexp {^[A-Za-z0-9_'" =><*+,./()-]+$} $value] ||
         ($separator ne {} && [lindex $span 1] != [lindex $separator 0])} {
         return [proof::issue unproved interface-default $span]
     }
