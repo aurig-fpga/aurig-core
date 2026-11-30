@@ -22,6 +22,24 @@ proc ::vhdl_index::compatibility::architecture::complete {inventory} {
         [dict get $inventory completeness] eq "complete" && [dict get $inventory validation] eq "parsed"}]
 }
 
+# A positively identified process excludes the file. Leave any uncertain
+# process inventory to the regular field proofs.
+proc ::vhdl_index::compatibility::architecture::deferred_process {view unit} {
+    set id [dict get $unit occurrence_id]
+    set address [list region [lindex [dict get $unit span] 0]]
+    if {![complete [::vhdl_index::regions::coverage $view $id unit_boundaries]] ||
+        ![dict exists $view rows $address]} {return {}}
+    set owner [::vhdl_index::regions::identity $view $address]
+    set region [::vhdl_index::regions::region $view $owner]
+    if {[dict get $region availability] ne "proved" ||
+        [dict get $region span] ne [dict get $unit span] ||
+        [dict get $region parent_id] ne $id} {return {}}
+    set processes [::vhdl_index::query::direct $view $owner process_headers]
+    if {![complete $processes] || [dict get $processes rows] eq {}} {return {}}
+    set process [lindex [dict get $processes rows] 0]
+    return [proof::issue unsupported architecture-process_headers [dict get $process occurrence_id]]
+}
+
 # The end of the native declarative inventory is the start of BEGIN.
 # The legacy buffer has kept the architecture header and every physical LF.
 proc ::vhdl_index::compatibility::architecture::sections {source tape records unit region} {

@@ -433,8 +433,15 @@ proc ::vhdl_index::compatibility::proof::project {model path {full 0}} {
     set reasons [gate $claims]
     set narrowEligible [expr {$reasons eq {}}]
     set fullEligible 0
-    if {$full && ($narrowEligible || ($reasons eq "architectures" &&
-            [::vhdl_index::compatibility::architecture::pair $units]))} {
+    set pair [expr {$full && $reasons eq "architectures" &&
+        [::vhdl_index::compatibility::architecture::pair $units]}]
+    if {$pair} {
+        set arch [lindex $units 1]
+        set process [::vhdl_index::compatibility::architecture::deferred_process $view $arch]
+    }
+    if {$pair && $process ne {}} {
+        dict set claims architectures [claim {} [list [dict get $arch occurrence_id]] [list $process]]
+    } elseif {$full && ($narrowEligible || $pair)} {
         set profile [::vhdl_index::compatibility::profile $model $source $view $units $inventory $interfaces $path]
         set claims [dict merge $claims [dict get $profile fields]]
         set timing [dict merge $timing [dict get $profile timings]]
