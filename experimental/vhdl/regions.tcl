@@ -5,6 +5,9 @@ namespace eval ::vhdl_index::regions {
     # Syntax capabilities depend on owner kind. Evidence can carry additional
     # capabilities and is checked independently of the proved-owner profile.
     variable ownerCapabilities {}
+    variable kind
+    variable capability
+    variable capabilities
     foreach kind {root architecture entity package package_body process function procedure
         protected protected_body configuration block generate for_generate if_generate case_generate generate_alternative if_alternative case_alternative loop_body} {
         set capabilities {}

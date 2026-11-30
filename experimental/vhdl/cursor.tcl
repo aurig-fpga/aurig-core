@@ -1,5 +1,6 @@
 namespace eval ::vhdl_index::parser {
     variable sequentialStarters {}
+    variable word
     foreach word {assert report wait return next exit if case loop while with postponed} {
         lappend sequentialStarters [dict get $::vhdl_index::lexer::symbols $word]
     }

@@ -21,11 +21,15 @@ namespace eval ::vhdl_index::lexer {
     # Append edition tokens to preserve the existing immutable tape tags.
     variable sym08 {? @ << >> ?= ?/= ?< ?<= ?> ?>= ?? ^}
     variable symbols
+    variable word
     foreach word [concat $words93 $extra02 $extra08 $baseSymbols $sym93 $sym08] {
         dict set symbols $word [llength $labels]
         lappend labels $word
     }
     variable tables
+    variable edition
+    variable table
+    variable lexemes
     foreach edition {1993 2002 2008} {
         set table {}
         set lexemes [concat $words93 $baseSymbols $sym93]

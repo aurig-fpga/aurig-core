@@ -4,10 +4,12 @@ namespace eval ::vhdl_index {
     variable defaultLimits {tokens 2000000 scopes 64 delimiters 256}
 }
 
-foreach vhdlIndexModule {source lexer cursor grammar association interface subprogram declarative object type_declaration ownership parser structural_scope concurrent waveform process sequential instantiation coverage regions query} {
-    source [file join [file dirname [info script]] $vhdlIndexModule.tcl]
-}
-unset vhdlIndexModule
+# Keep the loader's loop variable local even when sourced in a caller frame.
+apply {{} {
+    foreach module {source lexer cursor grammar association interface subprogram declarative object type_declaration ownership parser structural_scope concurrent waveform process sequential instantiation coverage regions query} {
+        source [file join [file dirname [info script]] $module.tcl]
+    }
+}}
 
 proc ::vhdl_index::limits {requested} {
     variable defaultLimits
