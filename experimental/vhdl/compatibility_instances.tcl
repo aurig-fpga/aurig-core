@@ -178,12 +178,12 @@ proc ::vhdl_index::compatibility::architecture::instances_plan {model view sourc
                 set mapPath [concat $field [list instantiations $id $key]]
                 dict set claims $mapPath [proof::claim $values $occurrences {}]
                 set geometry {}
-                set mapId {}
+                set mapOccurrences {}
                 if {$map ne {}} {
-                    set mapId [::vhdl_index::regions::identity $view [list map [lindex [dict get $map span] 0]]]
+                    lappend mapOccurrences [::vhdl_index::regions::identity $view [list map [lindex [dict get $map span] 0]]]
                     set geometry [dict remove $map associations]
                 }
-                dict set claims [concat $mapPath geometry] [proof::claim $geometry $mapId {}]
+                dict set claims [concat $mapPath geometry] [proof::claim $geometry $mapOccurrences {}]
             }
             if {$issue ne {}} {break}
             set line [proof::at $source [dict get $row label_span]]
