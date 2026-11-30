@@ -49,7 +49,7 @@ proc ::vhdl_index::compatibility::projection::gap_empty {source records start en
 
 # Reproduce the scanner's line buffer for one qualified extent. Rows retain
 # both coordinate systems, including blank and comment-only physical lines.
-proc ::vhdl_index::compatibility::projection::code_view {source records span} {
+proc ::vhdl_index::compatibility::projection::code_view {source records span {indexAnchors 1}} {
     lassign $span from to
     set first [proof::at $source [list $from]]
     set last [proof::at $source [list $to]]
@@ -71,6 +71,8 @@ proc ::vhdl_index::compatibility::projection::code_view {source records span} {
         incr offset [expr {[string length $text] + 1}]
     }
     set text [join $lines "\n"]
+    set result [dict create first $first rows $rows text $text]
+    if {!$indexAnchors} {return $result}
     set hits {}
     # Every legacy item contains the colon from its name list. Index the
     # preceding tail once, including colons in text protected by the lexer.
@@ -78,7 +80,7 @@ proc ::vhdl_index::compatibility::projection::code_view {source records span} {
         set key [anchor_key $text $i]
         dict lappend hits $key $i
     }
-    return [dict create first $first rows $rows text $text hits $hits keys [lsort -ascii [dict keys $hits]]]
+    return [dict merge $result [dict create hits $hits keys [lsort -ascii [dict keys $hits]]]]
 }
 
 proc ::vhdl_index::compatibility::projection::anchor_key {text colon} {

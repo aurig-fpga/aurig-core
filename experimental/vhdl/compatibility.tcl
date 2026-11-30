@@ -6,30 +6,32 @@ source [file join [file dirname [info script]] compatibility_proof.tcl]
 source [file join [file dirname [info script]] compatibility_comments.tcl]
 source [file join [file dirname [info script]] compatibility_text.tcl]
 source [file join [file dirname [info script]] compatibility_interfaces.tcl]
+source [file join [file dirname [info script]] compatibility_architecture.tcl]
 if {[info commands ::vhdl_index::bounded::parse] eq {}} {
     source [file join [file dirname [info script]] bounded.tcl]
 }
 
 proc ::vhdl_index::compatibility::context_issue {source records selections} {
-    if {$selections eq {}} {return {}}
-    lassign [lindex $selections 0] unit inventory
-    foreach row [dict get $inventory rows] {
-        set id [dict get $row occurrence_id]
-        set span [dict get $row span]
-        if {[dict get $row kind] eq "context"} {
-            return [proof::issue unsupported context-reference $id]
-        }
-        set first [proof::at $source $span]
-        set last [proof::at $source [list [lindex $span 1]]]
-        if {![projection::whole_lines $source $records $span] ||
-            ([llength [dict get $row names]] == 1 && $first != $last)} {
-            return [proof::issue unproved context-layout $id]
-        }
-        # R-B qualified the declaration text of multi-name clauses without
-        # embedded comments. Trailing comments after the semicolon are safe.
-        for {set line $first} {$line < $last} {incr line} {
-            if {[dict exists $records $line]} {
-                return [proof::issue unproved context-comment-layout $id]
+    foreach selection $selections {
+        lassign $selection unit inventory
+        foreach row [dict get $inventory rows] {
+            set id [dict get $row occurrence_id]
+            set span [dict get $row span]
+            if {[dict get $row kind] eq "context"} {
+                return [proof::issue unsupported context-reference $id]
+            }
+            set first [proof::at $source $span]
+            set last [proof::at $source [list [lindex $span 1]]]
+            if {![projection::whole_lines $source $records $span] ||
+                ([llength [dict get $row names]] == 1 && $first != $last)} {
+                return [proof::issue unproved context-layout $id]
+            }
+            # R-B qualified the declaration text of multi-name clauses without
+            # embedded comments. Trailing comments after the semicolon are safe.
+            for {set line $first} {$line < $last} {incr line} {
+                if {[dict exists $records $line]} {
+                    return [proof::issue unproved context-comment-layout $id]
+                }
             }
         }
     }
@@ -80,7 +82,7 @@ proc ::vhdl_index::compatibility::entity_issue {source tape edition records unit
     return {}
 }
 
-proc ::vhdl_index::compatibility::profile {model source units context interfaces} {
+proc ::vhdl_index::compatibility::profile {model source view units context interfaces path} {
     set clock [clock clicks -microseconds]
     set comments [comments::inventory $model]
     set commentProof [dict get $comments proof]
@@ -102,9 +104,10 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
     set tape [dict get $model tape]
     set textTime 0
     set interfaceIds {}
+    set pair [architecture::pair $units]
     if {![proof::valid $commentProof]} {
         # Code extents from a refused inventory cannot prove layout or ownership.
-    } elseif {[llength $units] > 1} {
+    } elseif {[llength $units] > 1 && !$pair} {
         lappend issues [proof::issue unproved multiple-design-units $id]
     } elseif {$units ne {}} {
         set unit [lindex $units 0]
@@ -152,6 +155,12 @@ proc ::vhdl_index::compatibility::profile {model source units context interfaces
         metadata_us [expr {$afterMetadata - $afterComments}] source_text_us $textTime \
         interface_proof_us [expr {$afterLayout - $afterMetadata - $textTime}] \
         attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
+    if {$pair && $issues eq {}} {
+        lassign $units entity arch
+        lassign [architecture::project $model $source $view $records $entity $arch $path] archFields archTiming
+        set fields [dict merge $fields $archFields]
+        set timing [dict merge $timing $archTiming]
+    }
     return [dict create contract [proof::claim [list scanner-contract] [list $id] $issues] \
         fields $fields timings $timing]
 }

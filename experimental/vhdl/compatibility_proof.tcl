@@ -433,11 +433,13 @@ proc ::vhdl_index::compatibility::proof::project {model path {full 0}} {
     set reasons [gate $claims]
     set narrowEligible [expr {$reasons eq {}}]
     set fullEligible 0
-    if {$full && $narrowEligible} {
-        set profile [::vhdl_index::compatibility::profile $model $source $units $inventory $interfaces]
+    if {$full && ($narrowEligible || ($reasons eq "architectures" &&
+            [::vhdl_index::compatibility::architecture::pair $units]))} {
+        set profile [::vhdl_index::compatibility::profile $model $source $view $units $inventory $interfaces $path]
         set claims [dict merge $claims [dict get $profile fields]]
         set timing [dict merge $timing [dict get $profile timings]]
         dict set claims scanner_contract [dict get $profile contract]
+        set reasons [gate $claims]
         foreach field {scanner_contract comments metadata attachment source_text interface_text} {
             if {![valid [dict get $claims $field]]} {lappend reasons $field}
         }

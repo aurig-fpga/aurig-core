@@ -158,8 +158,8 @@ entity e is end entity;}
     locals entity-local-content {entity e is signal local : bit; end entity;}
     local-use entity-local-content {entity e is use work.pkg.all; end entity;}
     statements entity-local-content {entity e is begin assert false; end entity;}
-    architecture outside-profile {entity e is end entity;
-architecture rtl of e is begin end architecture;}
+    architecture architecture-body-content {entity e is end entity;
+architecture rtl of e is begin process begin wait; end process; end architecture;}
     package outside-profile {package p is end package;}
     package_body outside-profile {package body p is end package body;}
     configuration outside-profile {configuration c of e is for rtl end for; end configuration;}
