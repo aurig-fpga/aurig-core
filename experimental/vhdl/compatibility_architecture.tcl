@@ -6,6 +6,7 @@ namespace eval ::vhdl_index::compatibility::architecture {
 }
 source [file join [file dirname [info script]] compatibility_declarations.tcl]
 source [file join [file dirname [info script]] compatibility_assignments.tcl]
+source [file join [file dirname [info script]] compatibility_processes.tcl]
 
 proc ::vhdl_index::compatibility::architecture::pair {units} {
     return [expr {[llength $units] == 2 &&
@@ -22,8 +23,7 @@ proc ::vhdl_index::compatibility::architecture::complete {inventory} {
         [dict get $inventory completeness] eq "complete" && [dict get $inventory validation] eq "parsed"}]
 }
 
-# A positively identified process excludes the file. Leave any uncertain
-# process inventory to the regular field proofs.
+# Defer only positively identified process forms outside the admitted profile.
 proc ::vhdl_index::compatibility::architecture::deferred_process {view unit} {
     set id [dict get $unit occurrence_id]
     set address [list region [lindex [dict get $unit span] 0]]
@@ -36,8 +36,11 @@ proc ::vhdl_index::compatibility::architecture::deferred_process {view unit} {
         [dict get $region parent_id] ne $id} {return {}}
     set processes [::vhdl_index::query::direct $view $owner process_headers]
     if {![complete $processes] || [dict get $processes rows] eq {}} {return {}}
-    set process [lindex [dict get $processes rows] 0]
-    return [proof::issue unsupported architecture-process_headers [dict get $process occurrence_id]]
+    foreach row [dict get $processes rows] {
+        set issue [process_exclusion $view $row]
+        if {$issue ne {}} {return $issue}
+    }
+    return {}
 }
 
 # The end of the native declarative inventory is the start of BEGIN.
@@ -114,6 +117,9 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     set bodyIssues $issues
     set assignments {}
     set assignmentIds {}
+    set processes {}
+    set processIds {}
+    set processPlan {}
     if {$issues eq {}} {
         set start [clock clicks -microseconds]
         lassign [declarations_plan $model $view $source $records $section $owner] plan declarationIds problem
@@ -125,27 +131,48 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
             set declarations [declaration_rows $source $records [dict get $section code] $plan]
             dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
-        set start [clock clicks -microseconds]
-        lassign [assignment_plan $model $source $view $records $section $owner] plan assignmentIds problem
-        dict set timings architecture_assignment_proof_us [expr {[clock clicks -microseconds] - $start}]
+        lassign [processes_plan $model $view $source $records $owner timings] processPlan processIds problem
         if {$problem ne {}} {
             lappend bodyIssues $problem
         } else {
             set start [clock clicks -microseconds]
-            set assignments [assignment_rows $source [dict get $section code] $plan]
-            dict set timings architecture_assignment_projection_us [expr {[clock clicks -microseconds] - $start}]
+            lassign [assignment_plan $model $source $view $records $section $owner $processPlan] plan assignmentIds problem
+            dict set timings architecture_assignment_proof_us [expr {[clock clicks -microseconds] - $start}]
+            if {$problem ne {}} {
+                lappend bodyIssues $problem
+            } else {
+                set start [clock clicks -microseconds]
+                set code [dict get $section code]
+                set assignments [assignment_rows $source $code $plan]
+                dict set timings architecture_assignment_projection_us [expr {[clock clicks -microseconds] - $start}]
+                if {$processPlan ne {}} {set processes [process_rows $source $records $code $processPlan timings]}
+            }
         }
     }
     dict set claims [concat $field declarations] [proof::claim $declarations $declarationIds $declarationIssues]
     dict set claims [concat $field assignment_syntax] [proof::claim $assignments $assignmentIds $bodyIssues]
-    # The production scanner never writes assignment rows. A separately
-    # proved body and assignment inventory are required before that shape.
-    foreach key {processes instantiations assignments generates blocks} {
+    dict set claims [concat $field processes] [proof::claim $processes $processIds $bodyIssues]
+    foreach entry $processPlan {
+        lassign $entry from to process
+        set pid [dict get $process owner]
+        set declarationsProof [dict get $process declaration_ids]
+        dict set claims [concat $field [list processes $pid declarations]] \
+            [proof::claim $declarationsProof $declarationsProof $bodyIssues]
+        set statements [dict get $process statements]
+        set statementIds {}
+        foreach statement $statements {
+            lappend statementIds [dict get [lindex $statement 2] occurrence_id]
+        }
+        dict set claims [concat $field [list processes $pid sequential_syntax]] \
+            [proof::claim $statements $statementIds $bodyIssues]
+    }
+    # Scanner-compatible assignments remain an empty public placeholder.
+    foreach key {instantiations assignments generates blocks} {
         dict set claims [concat $field $key] [proof::claim {} [list $id] $bodyIssues]
     }
     set issues [concat $declarationIssues $bodyIssues]
     if {$issues eq {}} {
-        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes {} instantiations {} assignments {} generates {}]
+        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes $processes instantiations {} assignments {} generates {}]
         set result [list $item]
     }
     dict set claims architectures [proof::claim $result [list $id] $issues]

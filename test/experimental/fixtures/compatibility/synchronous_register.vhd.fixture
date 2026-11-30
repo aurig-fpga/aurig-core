@@ -1,0 +1,34 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity sampled_register is
+    port (
+        clk_i : in std_logic;
+        rst_i : in std_logic;
+        data_i : in std_logic_vector(7 downto 0);
+        data_o : out std_logic_vector(7 downto 0)
+    );
+end entity;
+
+architecture rtl of sampled_register is
+    signal stored : std_logic_vector(7 downto 0);
+begin
+    -- Clocked state update.
+    Capture : process (clk_i, rst_i) is
+        constant BadConstant : std_logic := '0';
+        -- Comments on variables stay in root trivia.
+        variable BadLocal, OtherLocal : std_logic_vector(7 downto 0);
+        -- This type is local to Capture.
+        type Operation is (Idle, Copy);
+    begin
+        if rst_i = '1' then
+            stored <= (others => BadConstant);
+        elsif rising_edge(clk_i) then
+            BadLocal := data_i;
+            OtherLocal := BadLocal;
+            stored <= OtherLocal;
+        end if;
+    end process capture;
+
+    data_o <= stored;
+end architecture rtl;

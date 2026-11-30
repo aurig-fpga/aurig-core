@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2024-2026 LogiMentor S.r.l.
 
-proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner} {
+proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner processes} {
     set tape [dict get $model tape]
-    foreach capability {process_headers instantiations concurrent_assertions concurrent_procedure_calls
+    foreach capability {instantiations concurrent_assertions concurrent_procedure_calls
             component_declarations concurrent_signal_assignments} {
         set outcome [::vhdl_index::query::direct $view $owner $capability]
         if {![complete $outcome]} {
@@ -15,9 +15,12 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
         }
     }
     set address [::vhdl_index::regions::address $view $owner]
+    set admitted {}
+    foreach entry $processes {dict set admitted [lindex $entry 0] 1}
     dict for {child payload} [dict get $view rows] {
         if {[lindex $child 0] ne "region" || [lindex $payload 3] ne $address} {continue}
         lassign $payload kind span
+        if {$kind eq "process" && [dict exists $admitted [lindex $child 1]]} {continue}
         if {$kind in {generate if_generate for_generate case_generate}} {set kind generate}
         return [list {} {} [proof::issue unsupported architecture-$kind $span]]
     }
@@ -26,6 +29,10 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
     foreach row [dict get $outcome rows] {
         set span [dict get $row span]
         set id [dict get $row occurrence_id]
+        if {[regexp -nocase {process\M} [::vhdl_index::slice $source $span]] &&
+            [regexp -nocase {process\M} [lexical_text $source [dict get $section code] $span]]} {
+            return [list {} {} [proof::issue unproved architecture-process-shadow $span]]
+        }
         set target [dict get $row target_span]
         set alternatives [dict get $row alternatives]
         set wave [lindex $alternatives 0]
@@ -44,7 +51,9 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
         lappend entries [list {*}$span $row]
         lappend occurrences $id
     }
-    set problem [partition $source $records $tape [dict get $section concurrent] $entries architecture-body-content]
+    set ordered $entries
+    if {$processes ne {}} {set ordered [lsort -integer -index 0 [concat $entries $processes]]}
+    set problem [partition $source $records $tape [dict get $section concurrent] $ordered architecture-body-content]
     if {$problem ne {}} {return [list {} {} $problem]}
     return [list $entries $occurrences {}]
 }

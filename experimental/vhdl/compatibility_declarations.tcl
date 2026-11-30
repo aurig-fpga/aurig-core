@@ -41,7 +41,7 @@ proc ::vhdl_index::compatibility::architecture::protected_issue {source tape ext
         set span [list $start $stop]
         set spelling [::vhdl_index::slice $source $span]
         if {$lexical in {extended_identifier << >>} || [string first : $spelling] >= 0 ||
-            [regexp -nocase {\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 $spelling]} {
+            [regexp -nocase {\mport\s+map\s*\(|\m(architecture|entity|package|begin|end|signal|constant|variable|type|subtype|function|procedure|block|process|generate|if|for|component|configuration)\M}                 $spelling]} {
             return [proof::issue unproved architecture-protected-text $span]
         }
     }
@@ -84,9 +84,9 @@ proc ::vhdl_index::compatibility::architecture::subtype_issue {source tape editi
     return [bounded_issue $source $tape $edition [list $from $to] discrete_range architecture-type-constraint]
 }
 
-proc ::vhdl_index::compatibility::architecture::object_issue {source tape edition row} {
+proc ::vhdl_index::compatibility::architecture::object_issue {source tape edition row kinds} {
     set span [dict get $row span]
-    if {[dict get $row kind] ni {signal constant} || [dict get $row qualifier] ne {}} {
+    if {[dict get $row kind] ni $kinds || [dict get $row qualifier] ne {}} {
         return [proof::issue unsupported architecture-object-family $row]
     }
     foreach name [dict get $row names] {
@@ -132,7 +132,7 @@ proc ::vhdl_index::compatibility::architecture::type_issue {source tape edition 
     return [subtype_issue $source $tape $edition [dict get $row subtype_span] [dict get $row constraint_span]]
 }
 
-proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner} {
+proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture}} {
     set entries {}
     set occurrences {}
     set tape [dict get $model tape]
@@ -151,12 +151,14 @@ proc ::vhdl_index::compatibility::architecture::declarations_plan {model view so
     set entries [lsort -integer -index 0 $entries]
     set problem [partition $source $records $tape [dict get $section declarative] $entries architecture-declaration-content]
     if {$problem ne {}} {return [list {} {} $problem]}
-    set projection {signal {} constant {} type {}}
+    set kinds [expr {$scope eq "process" ? {variable constant} : {signal constant}}]
+    set projection {}
+    foreach kind [concat $kinds type] {dict set projection $kind {}}
     foreach entry $entries {
         lassign $entry from to row
         set family [dict get $row kind]
         if {$family in {signal constant variable shared_variable}} {
-            set problem [object_issue $source $tape $edition $row]
+            set problem [object_issue $source $tape $edition $row $kinds]
         } else {
             set problem [type_issue $source $tape $edition $row]
             set family type
@@ -168,10 +170,10 @@ proc ::vhdl_index::compatibility::architecture::declarations_plan {model view so
     return [list $projection $occurrences {}]
 }
 
-proc ::vhdl_index::compatibility::architecture::declaration_rows {source records code projection} {
+proc ::vhdl_index::compatibility::architecture::declaration_rows {source records code projection {scope architecture}} {
     set rows {}
-    foreach family {signal constant type} {
-        foreach row [dict get $projection $family] {
+    dict for {family members} $projection {
+        foreach row $members {
             set kind [dict get $row kind]
             set args {}
             set top {}
@@ -204,8 +206,16 @@ proc ::vhdl_index::compatibility::architecture::declaration_rows {source records
             set keyword [proof::at $source [dict get $row keyword_span]]
             set comment [::aurig::core::analyze::_comment_for $records $keyword]
             foreach span $names {
-                set item [dict create kind $kind name [::vhdl_index::slice $source $span]                     line $line args [list $args {}]]
-                set item [dict merge $item $top]
+                set name [::vhdl_index::slice $source $span]
+                if {$scope eq "architecture"} {
+                    set item [dict create kind $kind name $name line $line args [list $args {}]]
+                    set item [dict merge $item $top]
+                } elseif {$family eq "type"} {
+                    set item [dict merge [dict create kind $kind name $name line $line] $top]
+                } else {
+                    set item [dict create kind $kind name $name type $type init $init line $line]
+                    set comment {}
+                }
                 if {$comment ne {}} {dict set item comment $comment}
                 lappend rows $item
             }

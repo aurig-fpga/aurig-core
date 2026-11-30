@@ -1,0 +1,19 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity clocked_driver is
+    port (
+        clock_out : out std_logic
+    );
+end entity;
+
+architecture model of clocked_driver is
+begin
+    driver : process
+    begin
+        clock_out <= '0';
+        wait for 10 ns;
+        clock_out <= '1';
+        wait for 10 ns;
+    end process driver;
+end architecture model;

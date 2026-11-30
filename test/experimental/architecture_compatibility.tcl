@@ -138,8 +138,8 @@ set assessment [project $path]
 check no-concurrent-statements [dict get [field $assessment assignment_syntax] status] complete-empty
 check no-process-inventory [dict get [field $assessment processes] status] complete-empty
 check incomplete-tape [dict get [project $supported {tokens 16}] fields architectures status] unavailable
-set deferred [file join $fixtures deferred_process.vhd.fixture]
-scan $deferred legacy architecture-process_headers
+set deferred [file join $fixtures wait_process.vhd.fixture]
+scan $deferred legacy process-wait
 set assessment [project $deferred]
 check deferred-process-proof [dict get $assessment fields architectures status] unsupported
 check deferred-no-comment-projection [dict exists $assessment timings comment_inventory_us] 0
