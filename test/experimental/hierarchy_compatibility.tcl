@@ -25,7 +25,7 @@ proc production {args} {
     ::aurig::core::analyze::vhdlscan {*}$args
 }
 
-proc compare {path route {refusal {}}} {
+proc compare {path route {refusal {}} {delta {}}} {
     set ::calls 0
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} old aopt]
     set b [catch {::vhdl_index::compatibility::scan production 1 2008 audit -in $path} new bopt]
@@ -39,6 +39,13 @@ proc compare {path route {refusal {}}} {
             check timestamp [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [dict get [set $var] meta parsed_at]] 1
             dict unset $var meta parsed_at
         }
+    }
+    if {$delta ne {}} {
+        lassign $delta prior corrected
+        set arch [lindex [dict get $old architectures] 0]
+        check legacy-instance-rows [dict get $arch instantiations] $prior
+        dict set arch instantiations $corrected
+        dict set old architectures [list $arch]
     }
     check [list dictionary $path] $new $old
     if {$refusal ne {}} {check [list $path $audit] [expr {[string first $refusal [dict get $audit reasons]] >= 0}] 1}
@@ -137,7 +144,7 @@ check native-range [dict get [lindex [dict get [::vhdl_index::query::direct $vie
 foreach {name body route issue} {
     empty-gen {g : for i in 0 to 1 generate end generate g;} experimental {}
     nested-blocks {b : block is begin inner : block begin nullsig <= a; end block; end block b;} experimental {}
-    block-first {b : block is begin u : entity work.leaf port map (d => x); end block b;} legacy block-first-instance-shadow
+    block-first {b : block is begin u : entity work.leaf port map (d => x); end block b;} experimental {}
     block-after-decl {b : block is signal t : bit; begin
         u : entity work.leaf port map (d => t);
         process (t) begin z <= t; end process;
@@ -156,12 +163,12 @@ foreach {name body route issue} {
         when others => p : entity work.leaf; end generate;} legacy architecture-generate-alternatives
     labelled-alternative {g : if flag: EN generate end generate;} legacy generate-alternative-label
     inner-end {g : if EN generate begin end; end generate;} legacy generate-local-terminator
-    compact-scheme {g : if(EN) generate u : entity work.leaf port map (d => x); end generate;} legacy generate-legacy-fence
+    compact-scheme {g : if(EN) generate u : entity work.leaf port map (d => x); end generate;} experimental {}
     compact-marker {g : if (EN)generate
         u : entity work.leaf port map (a_very_long_formal_name => a_very_long_actual_name,
             secondary_input_name => secondary_input_value, additional_named_input => additional_input_value,
             further_named_input => further_input_value, q => open);
-        end generate;} legacy generate-legacy-fence
+        end generate;} experimental {}
     literal-semicolon {g : if symbol = ';' generate end generate;} legacy generate-legacy-header-semicolon
     string-semicolon {g : if word = "a;b" generate end generate;} legacy generate-legacy-header-semicolon
     malformed {g : if EN generate u : entity work.leaf; end generate wrong;} legacy owner-boundary
@@ -174,7 +181,28 @@ foreach {name body route issue} {
         u : entity work.leaf port map (A => bit'( '1'), B => d); end block;} experimental {}
     protected {g : if EN generate p : process begin report "end generate"; end process; end generate;} legacy architecture-protected-text
 } {
-    compare [fixture $name $body] $route $issue
+    set delta {}
+    if {$name in {block-first compact-scheme compact-marker}} {
+        set line 4
+        set ports {{formal d actual x}}
+        if {$name eq "compact-marker"} {
+            set line 5
+            set ports {{formal a_very_long_formal_name actual a_very_long_actual_name}
+                {formal secondary_input_name actual secondary_input_value}
+                {formal additional_named_input actual additional_input_value}
+                {formal further_named_input actual further_input_value} {formal q actual open}}
+            set ports [list {*}$ports]
+        }
+        set previous {}
+        if {$name ne "block-first"} {
+            set previous [list [dict create label g entity {} component if architecture {} \
+                generics_map {} ports_map $ports line 4]]
+        }
+        set corrected [dict create label u entity work.leaf component {} architecture {} \
+            generics_map {} ports_map $ports line $line]
+        set delta [list $previous [list $corrected]]
+    }
+    compare [fixture $name $body] $route $issue $delta
     puts [list HIERARCHY-CASE $name $route]
 }
 

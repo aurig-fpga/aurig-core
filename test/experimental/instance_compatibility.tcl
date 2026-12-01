@@ -22,7 +22,7 @@ proc legacy {args} {
     incr ::invocations
     ::aurig::core::analyze::vhdlscan {*}$args
 }
-proc paired {path expected {reason {}}} {
+proc paired {path expected {reason {}} {restoredBlockInstance {}}} {
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} original options]
     set ::invocations 0
     set b [catch {::vhdl_index::compatibility::scan legacy 1 2008 diagnostic -in $path} result revised]
@@ -38,6 +38,12 @@ proc paired {path expected {reason {}}} {
             }
             dict unset $var meta parsed_at
         }
+    }
+    if {$restoredBlockInstance ne {}} {
+        set arch [lindex [dict get $original architectures] 0]
+        same lost-block-instance [dict get $arch instantiations] {}
+        dict set arch instantiations [list $restoredBlockInstance]
+        dict set original architectures [list $arch]
     }
     same $path $result $original
     if {$reason ne {} && [string first $reason [dict get $diagnostic reasons]] < 0} {
@@ -104,6 +110,8 @@ foreach {field names} {generics {WIDTH DEPTH} ports {A B Q}} {
     foreach member $members {lappend observed [dict get $member name]}
     same $field $observed $names
 }
+set p [fixture local-block {} {b: block is begin u: entity work.Child; end block;}]
+paired $p experimental {} {label u entity work.Child component {} architecture {} generics_map {} ports_map {} line 5}
 set fixtures [file join $core test experimental fixtures compatibility]
 paired [file join $fixtures flat_child.vhd.fixture] experimental
 set r [paired [file join $fixtures flat_parent.vhd.fixture] experimental]
@@ -137,7 +145,6 @@ end process;} instance-literal-delimiter
     instance-process-shadow {} {mock_process : entity work.Child;
 p : process begin null; end process;} architecture-process-shadow
     lost-component {component Bad generic (package P is new work.g generic map (1)); end component Other;} {safe: entity work.Child port map (A => x);} owner-boundary
-    local-block {} {b: block is begin u: entity work.Child; end block;} block-first-instance-shadow
     local-generate {} {g: case sel generate when others => u: entity work.Child; end generate;} architecture-generate-alternatives
 } {
     paired [fixture $label $declaration $body] legacy $reason

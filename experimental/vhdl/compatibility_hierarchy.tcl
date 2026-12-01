@@ -37,7 +37,7 @@ proc ::vhdl_index::compatibility::hierarchy::ordered_rows {pairs} {
     return $rows
 }
 
-proc ::vhdl_index::compatibility::hierarchy::generate_row {model source code syntax child base visible} {
+proc ::vhdl_index::compatibility::hierarchy::generate_row {model source code syntax child base visible root} {
     set tape [dict get $model tape]
     set edition [dict get $model edition]
     set form [dict get $syntax form]
@@ -52,17 +52,26 @@ proc ::vhdl_index::compatibility::hierarchy::generate_row {model source code syn
         return [list {} [proof::issue unproved generate-source-geometry $header]]
     }
     set text [dict get $code text]
-    # The instance scanner's short textual lookahead requires separators
-    # after the scheme and on both sides of GENERATE.
-    if {$markerEnd - $at > 200 || ![string is space [string index $text $keywordEnd]] ||
-        ![string is space [string index $text [expr {$markerStart - 1}]]] ||
-        ![string is space [string index $text $markerEnd]] ||
+    if {$markerEnd - $at > 200 || ![string is space [string index $text $markerEnd]] ||
         ![string equal -nocase [string range $text $closing [expr {$closing + 11}]] {end generate}]} {
         return [list {} [proof::issue unproved generate-legacy-fence $header]]
     }
     set condition [lexical_text $source $code [list [lindex $keyword 1] [lindex $marker 0]]]
     if {[string first ";" $condition] >= 0} {
         return [list {} [proof::issue unproved generate-legacy-header-semicolon $header]]
+    }
+    set correction {}
+    set afterScheme [string index $text $keywordEnd]
+    set beforeMarker [string index $text [expr {$markerStart - 1}]]
+    if {![string is space $afterScheme] || ![string is space $beforeMarker]} {
+        # RC3C-06: IF( cannot enter the legacy instance lookahead. With
+        # )GENERATE alone, the closing fence must also be beyond its window.
+        if {!$root || $form ne "if" || [dict get $child begin_span] ne {} ||
+            ![regexp {^\(\s*[A-Za-z][A-Za-z0-9_]*\s*\)$} $condition] ||
+            ($afterScheme ne "(" && ($beforeMarker ne ")" || $closing - $at <= 200))} {
+            return [list {} [proof::issue unproved generate-legacy-fence $header]]
+        }
+        set correction RC3C-06
     }
     set extras {}
     if {$form eq "for"} {
@@ -89,13 +98,14 @@ proc ::vhdl_index::compatibility::hierarchy::generate_row {model source code syn
     return [list [dict merge [dict create label $label scheme $form condition $condition \
         body [string trim [string range $text $body [expr {$closing - 1}]]] \
         line [proof::at $source $header] start_offset [expr {$at - $base}] \
-        header_end_offset [expr {$markerEnd - $base}] end_offset [expr {$finish - $base - 1}]] $extras] {}]
+        header_end_offset [expr {$markerEnd - $base}] end_offset [expr {$finish - $base - 1}]] $extras] {} $correction]
 }
 
 proc ::vhdl_index::compatibility::hierarchy::walk {model view source records section field owner index depth stateVar timingsVar} {
     upvar 1 $stateVar state $timingsVar timings
     set entries {}
     set address [::vhdl_index::regions::address $view $owner]
+    set root [expr {[lindex [dict get $view rows $address] 0] eq "architecture"}]
     foreach child [proof::get $index $address] {
         lassign [dict get $view rows $child] kind span inventory parent status record
         if {$kind ni {block generate for_generate if_generate case_generate}} {continue}
@@ -131,6 +141,7 @@ proc ::vhdl_index::compatibility::hierarchy::walk {model view source records sec
         set code [dict get $section code]
         set footprint [concat $field [list hierarchy $id]]
         set header [dict get $syntax header_span]
+        set correction {}
         if {[dict get $section process_shadow] &&
             [regexp -nocase {process\M} [lexical_text $source $code $header]]} {
             return [list {} [proof::issue unproved architecture-process-shadow $header]]
@@ -159,7 +170,7 @@ proc ::vhdl_index::compatibility::hierarchy::walk {model view source records sec
                     [proof::claim [list $parameter] [list [dict get $parameter occurrence_id]] {}]
             }
             lassign [generate_row $model $source $code $syntax $bodySyntax [dict get $section body_base] \
-                [expr {$depth == 0}]] row problem
+                [expr {$depth == 0}] $root] row problem correction
             if {$problem ne {}} {return [list {} $problem]}
             if {$depth == 0} {
                 dict lappend state generates [list [lindex $span 0] $row]
@@ -180,14 +191,27 @@ proc ::vhdl_index::compatibility::hierarchy::walk {model view source records sec
         set childSection [dict replace $section declarative $bodyInventory concurrent $concurrent]
         set before [llength [dict get $state instances]]
         lassign [body $model $view $source $records $childSection $field $bodyOwner $index \
-            [expr {$depth + ($kind ne "block")}] state timings] first declarationIds problem
+            [expr {$depth + ($kind ne "block")}] state timings] first declarationIds problem direct
         if {$problem ne {}} {return [list {} $problem]}
         # A labelled block's leading textual match consumes through the
         # first statement semicolon. A proved earlier local declaration,
         # ordinary assignment or process gives the legacy scanner its fence.
         if {$kind eq "block" && $declarationIds eq {} && $first ni {assignment process} &&
             [llength [dict get $state instances]] != $before} {
-            return [list {} [proof::issue unproved block-first-instance-shadow $id]]
+            if {!$root || $first ne "instance" || ![dict get $direct flat]} {
+                return [list {} [proof::issue unproved block-first-instance-shadow $id]]
+            }
+            set correction RC3C-03
+        }
+        if {$correction eq "RC3C-06" && ($declarationIds ne {} || $first ne "instance" ||
+            [dict get $direct statement_count] != 1 || ![dict exists $direct first_instance maps port])} {
+            return [list {} [proof::issue unproved generate-legacy-fence $header]]
+        }
+        if {$correction ne {}} {
+            set instance [dict get $direct first_instance occurrence_id]
+            set delta [dict create defect $correction owner $bodyOwner instance $instance]
+            dict set state claims [concat $footprint intentional_instance] \
+                [proof::claim [list $delta] [list $instance] {}]
         }
         lappend entries [list {*}$span [dict create span $span]]
     }
@@ -246,7 +270,9 @@ proc ::vhdl_index::compatibility::hierarchy::body {model view source records sec
         dict set state claims [concat $footprint $key] [proof::claim $values $occurrenceIds {}]
     }
     dict for {key value} $timings {dict incr times nested_$key $value}
-    return [list $first $ids {}]
+    set direct [dict create flat [expr {$nested eq {}}] first_instance [lindex $instances 0 2] \
+        statement_count [expr {[llength $assignments] + [llength $processes] + [llength $instances] + [llength $nested]}]]
+    return [list $first $ids {} $direct]
 }
 
 proc ::vhdl_index::compatibility::hierarchy::plan {model view source records section field owner index timingsVar} {
