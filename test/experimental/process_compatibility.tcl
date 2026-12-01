@@ -131,12 +131,12 @@ foreach {name process reason} {
         begin null; end process;} process-legacy-instantiation-shadow
     process-shadow {resultprocess <= x;
         p: process (clk) begin null; end process;} architecture-process-shadow
-    unresolved-block {b: block is begin p: process begin null; end process; end block;} architecture-block
+    unresolved-block {b: block (true) is begin p: process begin null; end process; end block;} architecture-block-header
     unresolved-instance {u: configuration work.child;
         process begin null; end process;} instance-header
-    unresolved-generate {g: if true generate
-        process begin null; end process;
-        end generate;} architecture-generate
+    unresolved-generate {g: case sel generate
+        when others => process begin null; end process;
+        end generate;} architecture-generate-alternatives
 } {
     compare [fixture $name $process] legacy $reason
     puts [list FALLBACK $name $reason]

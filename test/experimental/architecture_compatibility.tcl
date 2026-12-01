@@ -185,15 +185,16 @@ begin
 end rtl;} instance-header
     generate {architecture rtl of e is
 begin
-  g : if true generate
+  g : case sel generate
+     when others =>
   end generate;
-end rtl;} architecture-generate
+end rtl;} architecture-generate-alternatives
     block {architecture rtl of e is
 begin
-  b : block is
+  b : block (true) is
   begin
   end block;
-end rtl;} architecture-block
+end rtl;} architecture-block-header
     conditional {architecture rtl of e is begin d <= a when c else b; end rtl;} architecture-assignment-form
     selected {architecture rtl of e is begin with s select d <= a when '0', b when others; end rtl;} architecture-assignment-form
     delayed {architecture rtl of e is begin d <= a after 1 ns; end rtl;} architecture-assignment-form

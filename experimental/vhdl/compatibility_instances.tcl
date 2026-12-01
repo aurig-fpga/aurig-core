@@ -162,7 +162,7 @@ proc ::vhdl_index::compatibility::architecture::instances_plan {model view sourc
         set edition [dict get $model edition]
         set code [dict get $section code]
         set items [dict get $inventory rows]
-        if {$issue eq {} && $items ne {}} {
+        if {$issue eq {} && $items ne {} && [proof::get $section subtree_literals_proved] ne "1"} {
             set issue [instance_literal_issue $source $tape [dict get $section concurrent]]
         }
         foreach row $items {
@@ -176,7 +176,7 @@ proc ::vhdl_index::compatibility::architecture::instances_plan {model view sourc
             }
             lassign [instance_header $source $row] item issue
             if {$issue ne {}} {break}
-            if {($processes ne {} || [dict get $section bare_end]) &&
+            if {($processes ne {} || [dict get $section bare_end] || [proof::get $section process_shadow] eq "1") &&
                 [regexp -nocase {process\M} [lexical_text $source $code $span]]} {
                 set issue [proof::issue unproved architecture-process-shadow $span]
                 break

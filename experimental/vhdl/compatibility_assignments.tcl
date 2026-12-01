@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2024-2026 LogiMentor S.r.l.
 
-proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner processes instances} {
+proc ::vhdl_index::compatibility::architecture::assignment_plan {model source view records section owner processes instances children hierarchy} {
     set tape [dict get $model tape]
     foreach capability {concurrent_assertions concurrent_procedure_calls concurrent_signal_assignments} {
         set outcome [::vhdl_index::query::direct $view $owner $capability]
@@ -13,13 +13,12 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
             return [list {} {} [proof::issue unsupported architecture-$capability                 [dict get [lindex [dict get $outcome rows] 0] occurrence_id]]]
         }
     }
-    set address [::vhdl_index::regions::address $view $owner]
     set admitted {}
-    foreach entry $processes {dict set admitted [lindex $entry 0] 1}
-    dict for {child payload} [dict get $view rows] {
-        if {[lindex $child 0] ne "region" || [lindex $payload 3] ne $address} {continue}
+    foreach entry [concat $processes $hierarchy] {dict set admitted [lindex $entry 0] 1}
+    foreach child $children {
+        set payload [dict get $view rows $child]
         lassign $payload kind span
-        if {$kind eq "process" && [dict exists $admitted [lindex $child 1]]} {continue}
+        if {[dict exists $admitted [lindex $child 1]]} {continue}
         if {$kind in {generate if_generate for_generate case_generate}} {set kind generate}
         return [list {} {} [proof::issue unsupported architecture-$kind $span]]
     }
@@ -28,7 +27,8 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
     set code [dict get $section code]
     # A suffix match can steal a real process or mistake a bare architecture
     # END for a process terminator. A typed or named END closes neither.
-    set mayShadow [expr {$processes ne {} || [dict get $section bare_end]}]
+    set mayShadow [expr {$processes ne {} || [dict get $section bare_end] ||
+        [proof::get $section process_shadow] eq "1"}]
     foreach row [dict get $outcome rows] {
         set span [dict get $row span]
         set id [dict get $row occurrence_id]
@@ -55,8 +55,8 @@ proc ::vhdl_index::compatibility::architecture::assignment_plan {model source vi
         lappend occurrences $id
     }
     set ordered $entries
-    if {$processes ne {} || $instances ne {}} {
-        set ordered [lsort -integer -index 0 [concat $entries $processes $instances]]
+    if {$processes ne {} || $instances ne {} || $hierarchy ne {}} {
+        set ordered [lsort -integer -index 0 [concat $entries $processes $instances $hierarchy]]
     }
     set problem [partition $source $records $tape [dict get $section concurrent] $ordered architecture-body-content]
     if {$problem ne {}} {return [list {} {} $problem]}

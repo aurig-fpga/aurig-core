@@ -137,8 +137,8 @@ end process;} instance-literal-delimiter
     instance-process-shadow {} {mock_process : entity work.Child;
 p : process begin null; end process;} architecture-process-shadow
     lost-component {component Bad generic (package P is new work.g generic map (1)); end component Other;} {safe: entity work.Child port map (A => x);} owner-boundary
-    local-block {} {b: block is begin u: entity work.Child; end block;} architecture-block
-    local-generate {} {g: if true generate u: entity work.Child; end generate;} architecture-generate
+    local-block {} {b: block is begin u: entity work.Child; end block;} block-first-instance-shadow
+    local-generate {} {g: case sel generate when others => u: entity work.Child; end generate;} architecture-generate-alternatives
 } {
     paired [fixture $label $declaration $body] legacy $reason
     puts [list REFUSAL $label $reason]

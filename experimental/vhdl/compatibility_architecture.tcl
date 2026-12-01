@@ -9,6 +9,7 @@ source [file join [file dirname [info script]] compatibility_assignments.tcl]
 source [file join [file dirname [info script]] compatibility_processes.tcl]
 source [file join [file dirname [info script]] compatibility_components.tcl]
 source [file join [file dirname [info script]] compatibility_instances.tcl]
+source [file join [file dirname [info script]] compatibility_hierarchy.tcl]
 
 proc ::vhdl_index::compatibility::architecture::pair {units} {
     return [expr {[llength $units] == 2 &&
@@ -65,7 +66,7 @@ proc ::vhdl_index::compatibility::architecture::sections {source tape records un
     lassign [projection::interval $source $code [list $lastWordEnd [lindex $tail 1]]] wordStop stop
     if {$wordStop eq {} || $stop - $wordStop > 2} {return {}}
 
-    return [dict create code $code bare_end [expr {$endLast - $endFirst == 2}] declarative [list [lindex [dict get $unit header_span] 1] $begin]         concurrent [list $bodyStart $end] begin_line [proof::at $source [list $begin]]         decl_section [string trim [string range $text 0 [expr {$beginOffset - 1}]]]         body_section [string trim [string range $text $beginOffset [expr {$stop - 1}]]]]
+    return [dict create code $code bare_end [expr {$endLast - $endFirst == 2}] body_base $beginOffset declarative [list [lindex [dict get $unit header_span] 1] $begin]         concurrent [list $bodyStart $end] begin_line [proof::at $source [list $begin]]         decl_section [string trim [string range $text 0 [expr {$beginOffset - 1}]]]         body_section [string trim [string range $text $beginOffset [expr {$stop - 1}]]]]
 }
 
 proc ::vhdl_index::compatibility::architecture::project {model source view records entity unit path} {
@@ -124,6 +125,9 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     set processPlan {}
     set instances {}
     set instanceIds {}
+    set generates {}
+    set generateIds {}
+    set blockIds {}
     if {$issues eq {}} {
         set code [dict get $section code]
         lassign [components_plan $model $view $source $code $field $owner timings] componentClaims componentIssues
@@ -139,18 +143,31 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
             dict set timings architecture_declaration_projection_us [expr {[clock clicks -microseconds] - $start}]
         }
         lappend declarationIssues {*}$componentIssues
-        lassign [processes_plan $model $view $source $records $owner [dict get $section code] timings] processPlan processIds problem
-        if {$problem ne {}} {
-            lappend bodyIssues $problem
-        } else {
-            lassign [instances_plan $model $view $source $records $section $field $owner $processPlan timings] \
-                instances instancePlan instanceIds mapClaims problem
-            set claims [dict merge $claims $mapClaims]
+        set index [hierarchy::child_index $view]
+        set children [proof::get $index $address]
+        set nested {}
+        set hierarchy {}
+        if {[hierarchy::has_nested $view $children]} {
+            lassign [hierarchy::plan $model $view $source $records $section $field $owner $index timings] \
+                nested hierarchy section problem
+            set claims [dict merge $claims [dict get $hierarchy claims]]
             if {$problem ne {}} {lappend bodyIssues $problem}
         }
         if {$bodyIssues eq {}} {
+            lassign [processes_plan $model $view $source $records $owner $code timings] processPlan processIds problem
+            if {$problem ne {}} {
+                lappend bodyIssues $problem
+            } else {
+                lassign [instances_plan $model $view $source $records $section $field $owner $processPlan timings] \
+                    instances instancePlan instanceIds mapClaims problem
+                set claims [dict merge $claims $mapClaims]
+                if {$problem ne {}} {lappend bodyIssues $problem}
+            }
+        }
+        if {$bodyIssues eq {}} {
             set start [clock clicks -microseconds]
-            lassign [assignment_plan $model $source $view $records $section $owner $processPlan $instancePlan] plan assignmentIds problem
+            lassign [assignment_plan $model $source $view $records $section $owner $processPlan $instancePlan \
+                $children $nested] plan assignmentIds problem
             dict set timings architecture_assignment_proof_us [expr {[clock clicks -microseconds] - $start}]
             if {$problem ne {}} {
                 lappend bodyIssues $problem
@@ -159,6 +176,16 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
                 set code [dict get $section code]
                 set assignments [assignment_rows $source $code $plan]
                 dict set timings architecture_assignment_projection_us [expr {[clock clicks -microseconds] - $start}]
+                if {$hierarchy ne {}} {
+                    set instances [hierarchy::ordered_rows [concat \
+                        [hierarchy::instance_pairs $instancePlan $instances] [dict get $hierarchy instances]]]
+                    set instanceIds [lsort -integer -index 2 [concat $instanceIds [dict get $hierarchy instance_ids]]]
+                    set processPlan [lsort -integer -index 0 [concat $processPlan [dict get $hierarchy processes]]]
+                    set processIds [lsort -integer -index 2 [concat $processIds [dict get $hierarchy process_ids]]]
+                    set generates [hierarchy::ordered_rows [dict get $hierarchy generates]]
+                    set generateIds [dict get $hierarchy generate_ids]
+                    set blockIds [dict get $hierarchy blocks]
+                }
                 if {$processPlan ne {}} {set processes [process_rows $source $records $code $processPlan timings]}
             }
         }
@@ -182,12 +209,14 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     }
     dict set claims [concat $field instantiations] [proof::claim $instances $instanceIds $bodyIssues]
     # Scanner-compatible assignments remain an empty public placeholder.
-    foreach key {assignments generates blocks} {
-        dict set claims [concat $field $key] [proof::claim {} [list $id] $bodyIssues]
-    }
+    dict set claims [concat $field assignments] [proof::claim {} [list $id] $bodyIssues]
+    dict set claims [concat $field generates] [proof::claim $generates $generateIds $bodyIssues]
+    # In Tcl's legacy block pattern, \b matches a backspace. The proved
+    # source contains ordinary block keywords; legacy emits no blocks key.
+    dict set claims [concat $field blocks] [proof::claim {} $blockIds $bodyIssues]
     set issues [concat $declarationIssues $bodyIssues]
     if {$issues eq {}} {
-        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes $processes instantiations $instances assignments {} generates {}]
+        set item [dict create name $name entity $target file $path line [proof::at $source $span]             decl_section [dict get $section decl_section] body_section [dict get $section body_section]             declarations $declarations processes $processes instantiations $instances assignments {} generates $generates]
         set result [list $item]
     }
     dict set claims architectures [proof::claim $result [list $id] $issues]
