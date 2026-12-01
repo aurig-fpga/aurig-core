@@ -136,6 +136,14 @@ foreach {name body route issue} {
         when others => p : entity work.leaf; end generate;} legacy architecture-generate-alternatives
     labelled-alternative {g : if flag: EN generate end generate;} legacy generate-alternative-label
     inner-end {g : if EN generate begin end; end generate;} legacy generate-local-terminator
+    compact-scheme {g : if(EN) generate u : entity work.leaf port map (d => x); end generate;} legacy generate-legacy-fence
+    compact-marker {g : if (EN)generate
+        u : entity work.leaf port map (a_very_long_formal_name => a_very_long_actual_name,
+            secondary_input_name => secondary_input_value, additional_named_input => additional_input_value,
+            further_named_input => further_input_value, q => open);
+        end generate;} legacy generate-legacy-fence
+    literal-semicolon {g : if symbol = ';' generate end generate;} legacy generate-legacy-header-semicolon
+    string-semicolon {g : if word = "a;b" generate end generate;} legacy generate-legacy-header-semicolon
     malformed {g : if EN generate u : entity work.leaf; end generate wrong;} legacy owner-boundary
     component {g : if EN generate component comp end component; begin end generate;} legacy component-legacy-omission
     qualified-hazard {g : if EN generate u : entity work.leaf port map (A => bit'('1'), B => d); end generate;} legacy instance-qualified-character-literal

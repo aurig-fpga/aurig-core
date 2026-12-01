@@ -46,18 +46,24 @@ proc ::vhdl_index::compatibility::hierarchy::generate_row {model source code syn
     set keyword [dict get $syntax keyword_span]
     set marker [dict get $syntax generate_span]
     set tail [dict get $syntax terminator_span]
-    lassign [projection::interval $source $code [list [lindex $header 0] {*}$marker {*}$tail]]         at markerStart markerEnd closing finish
+    set anchors [list [lindex $header 0] [lindex $keyword 1] {*}$marker {*}$tail]
+    lassign [projection::interval $source $code $anchors] at keywordEnd markerStart markerEnd closing finish
     if {$finish eq {} || ![proof::basic_name $label]} {
         return [list {} [proof::issue unproved generate-source-geometry $header]]
     }
     set text [dict get $code text]
-    # The instance scanner only recognizes an IF/FOR header when GENERATE
-    # and its following separator fit in its 201-character lookahead.
-    if {$markerEnd - $at > 200 || ![string is space [string index $text $markerEnd]] ||
+    # The instance scanner's short textual lookahead requires separators
+    # after the scheme and on both sides of GENERATE.
+    if {$markerEnd - $at > 200 || ![string is space [string index $text $keywordEnd]] ||
+        ![string is space [string index $text [expr {$markerStart - 1}]]] ||
+        ![string is space [string index $text $markerEnd]] ||
         ![string equal -nocase [string range $text $closing [expr {$closing + 11}]] {end generate}]} {
         return [list {} [proof::issue unproved generate-legacy-fence $header]]
     }
     set condition [lexical_text $source $code [list [lindex $keyword 1] [lindex $marker 0]]]
+    if {[string first ";" $condition] >= 0} {
+        return [list {} [proof::issue unproved generate-legacy-header-semicolon $header]]
+    }
     set extras {}
     if {$form eq "for"} {
         set parameter [dict get $syntax parameter]
@@ -261,6 +267,7 @@ proc ::vhdl_index::compatibility::hierarchy::plan {model view source records sec
     }
     dict set section process_shadow [expr {[dict get $processes rows] ne {} || [dict get $section bare_end]}]
     dict set section subtree_literals_proved 1
+    unset instances processes
     lassign [walk $model $view $source $records $section $field $owner $index 0 state timings] entries problem
     dict set timings hierarchy_proof_us [expr {[clock clicks -microseconds] - $started}]
     return [list $entries $state $section $problem]
