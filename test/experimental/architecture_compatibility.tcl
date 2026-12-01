@@ -175,7 +175,7 @@ end architecture rtl   ;} architecture-sections
 begin end rtl;} architecture-protected-text
     component {architecture rtl of e is
   component child is end component;
-begin end rtl;} architecture-declaration-content
+begin end rtl;} {}
     subprogram {architecture rtl of e is
   function f return bit;
 begin end rtl;} architecture-declaration-content

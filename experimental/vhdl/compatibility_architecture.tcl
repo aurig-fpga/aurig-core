@@ -130,10 +130,12 @@ proc ::vhdl_index::compatibility::architecture::project {model source view recor
     set blockIds {}
     if {$issues eq {}} {
         set code [dict get $section code]
-        lassign [components_plan $model $view $source $code $field $owner timings] componentClaims componentIssues
+        lassign [components_plan $model $view $source $code $field $owner timings] \
+            componentClaims componentIssues omittedComponents
         set claims [dict merge $claims $componentClaims]
         set start [clock clicks -microseconds]
-        lassign [declarations_plan $model $view $source $records $section $owner] plan declarationIds problem
+        lassign [declarations_plan $model $view $source $records $section $owner architecture $omittedComponents] \
+            plan declarationIds problem
         dict set timings architecture_declaration_proof_us [expr {[clock clicks -microseconds] - $start}]
         if {$problem ne {}} {
             lappend declarationIssues $problem

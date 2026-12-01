@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2024-2026 LogiMentor S.r.l.
 
-# Component interfaces have native inventories. The production architecture
-# scanner has no component declaration emitter, so their rows stay private.
+# The production architecture scanner has no component emitter. Only a
+# proved zero-row contribution can account for an interval in the partition.
 proc ::vhdl_index::compatibility::architecture::components_plan {model view source code field owner timingsVar} {
     upvar 1 $timingsVar timings
     set started [clock clicks -microseconds]
@@ -14,42 +14,80 @@ proc ::vhdl_index::compatibility::architecture::components_plan {model view sour
         lappend issues [incomplete_inventory $inventory architecture-component_declarations]
     }
     set projected {}
+    set omitted {}
+    set omissionIssues $issues
     set interfaceTime 0
-    foreach component [dict get $inventory rows] {
+    set components [dict get $inventory rows]
+    if {$components ne {}} {set scope [dict get [::vhdl_index::regions::region $view $owner] kind]}
+    foreach component $components {
         set span [dict get $component span]
         set id [::vhdl_index::regions::identity $view [list component [lindex $span 0]]]
         set region [::vhdl_index::regions::region $view $id]
         set native [::vhdl_index::query::direct $view $id component_interfaces]
         set local {}
         if {[dict get $region availability] ne "proved" || [dict get $region parent_id] ne $owner ||
-            [dict get $region span] ne $span || [dict get $component owner_occurrence_id] ne $owner ||
-            ![complete $native]} {
+            [dict get $region span] ne $span || [dict get $component owner_occurrence_id] ne $owner} {
             lappend local [proof::issue unavailable component-interfaces $native]
+        } elseif {![complete $native]} {
+            lappend local [incomplete_inventory $native component-interfaces]
         }
         lappend ids $id
         set category [list components $id]
         dict set fields [concat $field $category interfaces] \
             [proof::claim [dict get $native rows] [list $id] $local]
-        if {$local ne {}} {continue}
+        set publicField [concat $field $category public_declaration_rows]
+        if {$local ne {}} {
+            dict set fields $publicField [proof::claim {} [list $id] $local]
+            lappend omissionIssues {*}$local
+            continue
+        }
 
         set clock [clock clicks -microseconds]
         lassign [component_interfaces $model $source $code $component $native] rows occurrences problems
         foreach kind {generics ports} {
             dict set fields [concat $field $category $kind] \
                 [proof::claim [dict get $rows $kind] [dict get $occurrences $kind] [dict get $problems $kind]]
+            lappend local {*}[dict get $problems $kind]
         }
         incr interfaceTime [expr {[clock clicks -microseconds] - $clock}]
         set name [::vhdl_index::slice $source [dict get $component name_span]]
         lappend projected [dict create name $name line [proof::at $source [dict get $component keyword_span]] span $span]
+        if {$local eq {}} {
+            set local [component_omission_issues $scope $name $span [dict get $native rows]]
+        }
+        dict set fields $publicField [proof::claim {} [list $id] $local]
+        if {$local eq {}} {
+            lappend omitted [list {*}$span $component]
+        } else {
+            lappend omissionIssues {*}$local
+        }
     }
     dict set fields [concat $field component_syntax] [proof::claim $projected $ids $issues]
-    if {$issues eq {} && $ids ne {}} {
-        lappend issues [proof::issue unproved component-legacy-omission $ids]
-    }
-    dict set fields [concat $field component_compatibility] [proof::claim {} $ids $issues]
+    dict set fields [concat $field component_compatibility] [proof::claim {} $ids $omissionIssues]
     dict set timings component_interface_projection_us $interfaceTime
     dict set timings component_proof_us [expr {[clock clicks -microseconds] - $started - $interfaceTime}]
-    return [list $fields $issues]
+    if {$omissionIssues ne {}} {set omitted {}}
+    return [list $fields $omissionIssues $omitted]
+}
+
+proc ::vhdl_index::compatibility::architecture::component_omission_issues {scope name span clauses} {
+    if {$scope ne "architecture"} {
+        return [list [proof::issue unproved component-legacy-omission $span]]
+    }
+    if {![proof::basic_name $name]} {
+        return [list [proof::issue unproved component-name-shape $span]]
+    }
+    # Legacy declaration scanners search for these class keywords inside
+    # interface clauses too. A syntactic member can become a public phantom
+    # declaration even though the component itself has no public row.
+    foreach clause $clauses {
+        foreach item [dict get $clause items] {
+            if {[dict get $item explicit_class] ne {}} {
+                return [list [proof::issue unproved component-explicit-interface-class [dict get $item class_span]]]
+            }
+        }
+    }
+    return {}
 }
 
 proc ::vhdl_index::compatibility::architecture::component_interfaces {model source code component outcome} {

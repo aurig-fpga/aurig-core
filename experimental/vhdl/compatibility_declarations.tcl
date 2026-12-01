@@ -132,8 +132,8 @@ proc ::vhdl_index::compatibility::architecture::type_issue {source tape edition 
     return [subtype_issue $source $tape $edition [dict get $row subtype_span] [dict get $row constraint_span]]
 }
 
-proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture}} {
-    set entries {}
+proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture} {omittedComponents {}}} {
+    set entries $omittedComponents
     set occurrences {}
     set tape [dict get $model tape]
     set edition [dict get $model edition]
@@ -157,8 +157,18 @@ proc ::vhdl_index::compatibility::architecture::declarations_plan {model view so
     foreach entry $entries {
         lassign $entry from to row
         set family [dict get $row kind]
+        if {$family eq "component"} {continue}
         if {$family in {signal constant variable shared_variable}} {
             set problem [object_issue $source $tape $edition $row $kinds]
+            if {$problem eq {} && $omittedComponents ne {} && [dict get $row init_span] ne {}} {
+                # Check newly eligible neighbors for the legacy semicolon
+                # search mistaking the qualification opener for a literal.
+                set problem [qualified_character_issue $source $tape [dict get $section code] \
+                    [dict get $row init_span] [list {;}]]
+                if {$problem ne {}} {
+                    dict set problem reason component-neighbour-qualified-semicolon
+                }
+            }
         } else {
             set problem [type_issue $source $tape $edition $row]
             set family type

@@ -61,13 +61,14 @@ proc ::vhdl_index::compatibility::architecture::instance_map_index {view owner} 
 # Legacy map extraction and comma splitting both mistake adjacent ' ( '
 # for one character literal. Confirm the three native tokens and their
 # adjacency in the scanner's projected text.
-proc ::vhdl_index::compatibility::architecture::qualified_character_issue {source tape code actual} {
+proc ::vhdl_index::compatibility::architecture::qualified_character_issue {source tape code actual {only {}}} {
     lassign [::vhdl_index::bounded::interval $tape $actual] first last
     for {set i $first} {$i + 2 < $last} {incr i} {
         lassign [token $tape $i] kind start
         if {$kind ne "'" || [lindex [token $tape [expr {$i + 1}]] 0] ne "("} {continue}
-        lassign [token $tape [expr {$i + 2}]] literal _ end
+        lassign [token $tape [expr {$i + 2}]] literal at end
         if {$literal ne "character"} {continue}
+        if {$only ne {} && [string index [dict get $source text] [expr {$at + 1}]] ni $only} {continue}
         set span [list $start $end]
         if {[string first {'('} [lexical_text $source $code $span]] == 0} {
             return [proof::issue unproved instance-qualified-character-literal $span]

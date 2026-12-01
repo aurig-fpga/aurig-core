@@ -91,7 +91,7 @@ component Child is
     generic (WIDTH, DEPTH : natural := 4);
     port (A, B : in bit_vector(3 downto 0); Q : out bit);
 end component Child;} {}]
-set r [paired $p legacy component-legacy-omission]
+set r [paired $p experimental]
 same component-row-omission [dict get [lindex [dict get $r architectures] 0] declarations] {}
 set assessed [assess $p]
 set components [archfield $assessed component_syntax]
