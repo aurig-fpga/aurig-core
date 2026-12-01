@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -22,7 +23,7 @@ proc legacy {args} {
     incr ::invocations
     ::aurig::core::analyze::vhdlscan {*}$args
 }
-proc paired {path expected {reason {}} {restoredBlockInstance {}}} {
+proc paired {path expected {reason {}} {restoredBlockInstance {}} {corrections {}}} {
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} original options]
     set ::invocations 0
     set b [catch {::vhdl_index::compatibility::scan legacy 1 2008 diagnostic -in $path} result revised]
@@ -45,6 +46,7 @@ proc paired {path expected {reason {}} {restoredBlockInstance {}}} {
         dict set arch instantiations [list $restoredBlockInstance]
         dict set original architectures [list $arch]
     }
+    set original [::qualified_reconciliation::apply $original $corrections]
     same $path $result $original
     if {$reason ne {} && [string first $reason [dict get $diagnostic reasons]] < 0} {
         error [list expected-refusal $reason $diagnostic]
@@ -153,13 +155,17 @@ p : process begin null; end process;} architecture-process-shadow
 
 # The production association helpers mistake the adjacent qualification
 # apostrophe, opening parenthesis and literal opener for a character token.
-foreach {name body} {
+foreach {name body map previous corrected} {
     qualified-character {u: entity work.Child port map (A => bit'('1'), B => x);}
+        ports_map {{formal A actual bit'('1'}} {{formal A actual bit'('1')} {formal B actual x}}
     nested-qualified {u: entity work.Child port map (A => f(bit'('1'),x), B => x);}
+        ports_map {{pos 1 actual x} {formal A actual f(bit'('1')}} {{formal A actual f(bit'('1'),x)} {formal B actual x}}
     qualified-final {u: component Child generic map (N => 0, M => character'('A'));}
+        generics_map {{name N value 0} {name M value character'('A'}} {{name N value 0} {name M value character'('A')}}
 } {
-    paired [fixture $name {} $body] legacy instance-qualified-character-literal
-    puts [list REFUSAL $name instance-qualified-character-literal]
+    set delta [list [list [list architectures 0 instantiations 0 $map] $previous $corrected]]
+    paired [fixture $name {} $body] experimental {} {} $delta
+    puts [list CORRECTED $name RC3DC-A]
 }
 
 foreach {name actual} {

@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -25,7 +26,7 @@ proc production {args} {
     ::aurig::core::analyze::vhdlscan {*}$args
 }
 
-proc compare {path route {refusal {}} {delta {}}} {
+proc compare {path route {refusal {}} {delta {}} {corrections {}}} {
     set ::calls 0
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} old aopt]
     set b [catch {::vhdl_index::compatibility::scan production 1 2008 audit -in $path} new bopt]
@@ -47,6 +48,7 @@ proc compare {path route {refusal {}} {delta {}}} {
         dict set arch instantiations $corrected
         dict set old architectures [list $arch]
     }
+    set old [::qualified_reconciliation::apply $old $corrections]
     check [list dictionary $path] $new $old
     if {$refusal ne {}} {check [list $path $audit] [expr {[string first $refusal [dict get $audit reasons]] >= 0}] 1}
     if {$b} {return {}}
@@ -77,7 +79,9 @@ begin
         null;
     end process;
 end block;}]
-compare $path legacy declaration-qualified-semicolon
+set old [::qualified_reconciliation::object process variable C 7 {character'('}]
+set new [::qualified_reconciliation::object process variable C 7 {character'(';')}]
+compare $path experimental {} {} [list [list {architectures 0 processes 0 declarations 0} $old $new]]
 
 set nested [fixture nested {-- A generate header comment belongs to root comments.
 Outer : for I in 0 to 3 generate
@@ -173,10 +177,10 @@ foreach {name body route issue} {
     string-semicolon {g : if word = "a;b" generate end generate;} legacy generate-legacy-header-semicolon
     malformed {g : if EN generate u : entity work.leaf; end generate wrong;} legacy owner-boundary
     component {g : if EN generate component comp end component; begin end generate;} legacy component-legacy-omission
-    qualified-hazard {g : if EN generate u : entity work.leaf port map (A => bit'('1'), B => d); end generate;} legacy instance-qualified-character-literal
+    qualified-hazard {g : if EN generate u : entity work.leaf port map (A => bit'('1'), B => d); end generate;} experimental {}
     qualified-safe {g : if EN generate u : entity work.leaf port map (A => bit'( '1'), B => d); end generate;} experimental {}
     block-qualified-hazard {b : block is signal s : bit; begin
-        u : entity work.leaf port map (A => bit'('1'), B => d); end block;} legacy instance-qualified-character-literal
+        u : entity work.leaf port map (A => bit'('1'), B => d); end block;} experimental {}
     block-qualified-safe {b : block is signal s : bit; begin
         u : entity work.leaf port map (A => bit'( '1'), B => d); end block;} experimental {}
     protected {g : if EN generate p : process begin report "end generate"; end process; end generate;} legacy architecture-protected-text
@@ -202,7 +206,12 @@ foreach {name body route issue} {
             generics_map {} ports_map $ports line $line]
         set delta [list $previous [list $corrected]]
     }
-    compare [fixture $name $body] $route $issue $delta
+    set corrections {}
+    if {$name in {qualified-hazard block-qualified-hazard}} {
+        lappend corrections [list {architectures 0 instantiations 0 ports_map} \
+            {{formal A actual bit'('1'}} {{formal A actual bit'('1')} {formal B actual d}}]
+    }
+    compare [fixture $name $body] $route $issue $delta $corrections
     puts [list HIERARCHY-CASE $name $route]
 }
 

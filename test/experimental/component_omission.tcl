@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -25,7 +26,7 @@ proc counted_legacy {args} {
     ::aurig::core::analyze::vhdlscan {*}$args
 }
 
-proc paired {path route {reason {}}} {
+proc paired {path route {reason {}} {corrections {}}} {
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} expected options]
     set ::calls 0
     set b [catch {::vhdl_index::compatibility::scan counted_legacy 1 2008 diagnostic -in $path} result revised]
@@ -42,6 +43,7 @@ proc paired {path route {reason {}}} {
             dict unset $var meta parsed_at
         }
     }
+    set expected [::qualified_reconciliation::apply $expected $corrections]
     check $path $result $expected
     if {$reason ne {} && [string first $reason [dict get $diagnostic reasons]] < 0} {
         error [list $path expected-refusal $reason $diagnostic]
@@ -130,16 +132,7 @@ foreach {name declarations statements why} {
     withdrawn {component bad generic (package P is new work.g generic map (1)); end component other;} {} owner-boundary
     unrelated-decl {component child end component;
 attribute mark : string;} {} architecture-declaration-content
-    neighbour-delimiter {component child end component;
-constant Truncated : character := character'(';');} {} declaration-qualified-semicolon
-    process-delimiter {component child end component;} {p : process
-    variable C : character := character'(';');
-begin
-    null;
-end process;} declaration-qualified-semicolon
     nested {} {g : if EN generate component child end component; begin end generate;} component-legacy-omission
-    qualified-ambiguity {component child port (A, B : in bit); end component;} {
-u : Child port map (A => bit'('1'), B => d);} instance-qualified-character-literal
 } {
     set path [fixture $name $declarations $statements]
     set result [paired $path legacy $why]
@@ -151,6 +144,26 @@ u : Child port map (A => bit'('1'), B => d);} instance-qualified-character-liter
         check [list $name public] [dict get [field $proof component_compatibility] status] unproved
     }
 }
+
+set path [fixture neighbour-delimiter {component child end component;
+constant Truncated : character := character'(';');}]
+set old [::qualified_reconciliation::object architecture constant Truncated 4 {character'('}]
+set new [::qualified_reconciliation::object architecture constant Truncated 4 {character'(';')}]
+paired $path experimental {} [list [list {architectures 0 declarations 0} $old $new]]
+
+set path [fixture process-delimiter {component child end component;} {p : process
+    variable C : character := character'(';');
+begin
+    null;
+end process;}]
+set old [::qualified_reconciliation::object process variable C 6 {character'('}]
+set new [::qualified_reconciliation::object process variable C 6 {character'(';')}]
+paired $path experimental {} [list [list {architectures 0 processes 0 declarations 0} $old $new]]
+
+set path [fixture qualified-ambiguity {component child port (A, B : in bit); end component;} {
+u : Child port map (A => bit'('1'), B => d);}]
+paired $path experimental {} [list [list {architectures 0 instantiations 0 ports_map} \
+    {{formal A actual bit'('1'}} {{formal A actual bit'('1')} {formal B actual d}}]]
 
 set cases 0
 foreach component {

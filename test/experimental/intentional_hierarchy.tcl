@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -41,7 +42,7 @@ proc generate_row {label header statement closing} {
         header_end_offset [expr {$leading + [string length $header]}] \
         end_offset [expr {$leading + [string length "$header\n$statement\n$closing"] - 1}]
 }
-proc compare {path route {reason {}} {defect {}} {oldRows {}} {newRows {}} {generates none}} {
+proc compare {path route {reason {}} {defect {}} {oldRows {}} {newRows {}} {generates none} {corrections {}}} {
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} old aopt]
     set ::calls 0
     set b [catch {::vhdl_index::compatibility::scan legacy 1 2008 audit -in $path} new bopt]
@@ -66,6 +67,7 @@ proc compare {path route {reason {}} {defect {}} {oldRows {}} {newRows {}} {gene
         dict set old architectures [list $arch]
         if {$generates ne "none"} {check independently-expected-generate [dict get $arch generates] $generates}
     }
+    set old [::qualified_reconciliation::apply $old $corrections]
     check [list dictionary [file tail $path]] $new $old
     if {$defect ne {}} {
         check blocks-key [dict exists $arch blocks] 0
@@ -170,6 +172,21 @@ foreach header {{G : if (EN) generate} "G : if\t(EN) -- note\ngenerate"} {
     compare [fixture spaced "$header\n    U : entity work.leaf port map (x, open);\nend generate;"] experimental
 }
 
+set qualifiedPorts {{formal a actual bit'('1')}}
+set truncatedPorts {{formal a actual bit'('1'}}
+compare [fixture compact-qualified {G : if(EN) generate U : entity work.leaf port map (a => bit'('1')); end generate;}] \
+    experimental {} RC3C-06 [list [phantom_row G 4 $truncatedPorts]] [list [entity_row U 4 $qualifiedPorts]]
+compare [fixture block-qualified {B : block is begin U : entity work.leaf port map (a => bit'('1')); end block;}] \
+    experimental {} RC3C-03 {} [list [entity_row U 4 $qualifiedPorts]]
+set path [fixture initializer {B : block is begin
+    U : entity work.leaf;
+    p : process variable T : character := character'(';'); begin null; end process;
+    end block;}]
+set old [::qualified_reconciliation::object process variable T 6 {character'('}]
+set new [::qualified_reconciliation::object process variable T 6 {character'(';')}]
+set deltas [list [list {architectures 0 processes 0 declarations 0} $old $new]]
+compare $path experimental {} RC3C-03 {} [list [entity_row U 5 {}]] none $deltas
+
 foreach {name decl body reason} {
     short-marker {} {G : if (EN)generate U : entity work.leaf port map (a => x); end generate;} generate-legacy-fence
     complex-header {} {G : if(EN = '1') generate U : entity work.leaf port map (a => x); end generate;} generate-legacy-fence
@@ -180,12 +197,6 @@ foreach {name decl body reason} {
     block-under-generate {} {G : if EN generate B : block is begin U : entity work.leaf; end block; end generate;} block-first-instance-shadow
     nested-compact {} {G : if EN generate H : if(EN) generate U : entity work.leaf port map (a => x); end generate; end generate;} generate-legacy-fence
     protected {constant S : string := "G : if(EN) generate";} {B : block is begin U : entity work.leaf; end block;} architecture-protected-text
-    compact-qualified {} {G : if(EN) generate U : entity work.leaf port map (a => bit'('1')); end generate;} instance-qualified-character-literal
-    block-qualified {} {B : block is begin U : entity work.leaf port map (a => bit'('1')); end block;} instance-qualified-character-literal
-    initializer {} {B : block is begin
-        U : entity work.leaf;
-        p : process variable T : character := character'(';'); begin null; end process;
-        end block;} declaration-qualified-semicolon
     case-generate {} {G : case sel generate when others => U : entity work.leaf; end generate;} architecture-generate-alternatives
     if-alternatives {} {G : if EN generate U : entity work.leaf; else generate V : entity work.leaf; end generate;} architecture-generate-alternatives
     bad-ending {} {B : block is begin U : entity work.leaf; end block other;} owner-boundary

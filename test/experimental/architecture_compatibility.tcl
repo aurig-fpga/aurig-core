@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -23,7 +24,7 @@ proc fixture {label contents} {
     close $io
     return $file
 }
-proc scan {path {route experimental} {reason {}}} {
+proc scan {path {route experimental} {reason {}} {corrections {}}} {
     set old ::aurig::core::analyze::vhdlscan
     set a [catch {$old -in $path} baseline bo]
     set b [catch {::vhdl_index::compatibility::scan $old 1 2008 diagnostic -in $path} active ao]
@@ -43,6 +44,7 @@ proc scan {path {route experimental} {reason {}}} {
             dict unset $var meta parsed_at
         }
     }
+    set baseline [::qualified_reconciliation::apply $baseline $corrections]
     check $path/result $active $baseline
     return $active
 }
@@ -113,10 +115,16 @@ architecture rtl of e is
     signal after_c : character := character'( ';');
 begin
 end architecture;}]
-set arch [lindex [dict get [scan $path legacy declaration-qualified-semicolon] architectures] 0]
+set deltas {}
+foreach index {2 3} name {C D} {
+    set old [::qualified_reconciliation::object architecture constant $name 4 {character'('}]
+    set new [::qualified_reconciliation::object architecture constant $name 4 {character'(';')}]
+    lappend deltas [list [list architectures 0 declarations $index] $old $new]
+}
+set arch [lindex [dict get [scan $path experimental {} $deltas] architectures] 0]
 set members [dict get $arch declarations]
-check grouped-legacy-names [lmap_test $members name] {before_c after_c C D}
-check grouped-truncated-init [dict get [lindex [dict get [lindex $members 2] args] 0] init] {character'('}
+check grouped-corrected-names [lmap_test $members name] {before_c after_c C D}
+check grouped-qualified-init [dict get [lindex [dict get [lindex $members 2] args] 0] init] {character'(';')}
 
 set path [fixture nested-qualified-semicolon {entity e is end entity;
 architecture rtl of e is
@@ -132,7 +140,9 @@ architecture rtl of e is
     constant C : character := f(character'('a'), character'(';'));
 begin
 end architecture;}]
-scan $path legacy declaration-qualified-semicolon
+set old [::qualified_reconciliation::object architecture constant C 3 {f(character'('a'), character'('}]
+set new [::qualified_reconciliation::object architecture constant C 3 {f(character'('a'), character'(';'))}]
+scan $path experimental {} [list [list {architectures 0 declarations 0} $old $new]]
 
 set fixtures [file join $core test experimental fixtures compatibility]
 set supported [file join $fixtures combinational.vhd.fixture]

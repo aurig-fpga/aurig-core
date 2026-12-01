@@ -5,6 +5,7 @@ set core [file normalize [file join [file dirname [info script]] ../..]]
 lappend auto_path $core
 package require -exact aurig::core 0.2.0
 source [file join $core experimental vhdl compatibility_route.tcl]
+source [file join [file dirname [info script]] support qualified_reconciliation.tcl]
 set scratch [file normalize $::env(AURIG_EXPERIMENTAL_SCRATCH)]
 file mkdir $scratch
 
@@ -22,7 +23,7 @@ proc authoritative {route args} {
     incr ::legacyCalls
     return [::aurig::core::analyze::vhdlscan {*}$args]
 }
-proc compare {path route {reason {}} {edition 2008}} {
+proc compare {path route {reason {}} {edition 2008} {corrections {}}} {
     set a [catch {::aurig::core::analyze::vhdlscan -in $path} legacy legacyOptions]
     set ::legacyCalls 0
     set b [catch {::vhdl_index::compatibility::scan {authoritative scanner} 1 $edition diagnostic -in $path} active options]
@@ -40,6 +41,7 @@ proc compare {path route {reason {}} {edition 2008}} {
     } else {
         equal errorcode [dict get $options -errorcode] [dict get $legacyOptions -errorcode]
     }
+    set legacy [::qualified_reconciliation::apply $legacy $corrections]
     equal $path $active $legacy
     return [dict get [lindex [dict get $active architectures] 0] processes]
 }
@@ -98,8 +100,11 @@ equal siblings [compare $path experimental] [list \
 
 foreach kind {constant variable} {
     set localPath [fixture qualified-$kind "p : process\n    $kind C : character := character'(';');\nbegin\n    null;\nend process;"]
-    set locals [dict get [lindex [compare $localPath legacy declaration-qualified-semicolon] 0] declarations]
-    equal qualified-local $locals [list [dict create kind $kind name C type character init {character'('} line 5]]
+    set old [::qualified_reconciliation::object process $kind C 5 {character'('}]
+    set new [::qualified_reconciliation::object process $kind C 5 {character'(';')}]
+    set deltas [list [list {architectures 0 processes 0 declarations 0} $old $new]]
+    set locals [dict get [lindex [compare $localPath experimental {} 2008 $deltas] 0] declarations]
+    equal qualified-local $locals [list $new]
 }
 
 proc proof {path {limits {}}} {
