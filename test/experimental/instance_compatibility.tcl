@@ -144,6 +144,29 @@ p : process begin null; end process;} architecture-process-shadow
     puts [list REFUSAL $label $reason]
 }
 
+# The production association helpers mistake the adjacent qualification
+# apostrophe, opening parenthesis and literal opener for a character token.
+foreach {name body} {
+    qualified-character {u: entity work.Child port map (A => bit'('1'), B => x);}
+    nested-qualified {u: entity work.Child port map (A => f(bit'('1'),x), B => x);}
+    qualified-final {u: component Child generic map (N => 0, M => character'('A'));}
+} {
+    paired [fixture $name {} $body] legacy instance-qualified-character-literal
+    puts [list REFUSAL $name instance-qualified-character-literal]
+}
+
+foreach {name actual} {
+    qualified-spaced {bit'( '1')}
+    qualified-mark-spaced {bit' ('1')}
+    qualified-parenthesized {bit'(('1'))}
+    qualified-comment {bit'( -- intervening comment
+'1')}
+    qualified-ordinary {std_logic_vector'("00")}
+} {
+    set r [paired [fixture $name {} "u: entity work.Child port map (A => $actual, B => x);"] experimental]
+    same $name [llength [dict get [lindex [instances $r] 0] ports_map]] 2
+}
+
 set matrix 0
 foreach target {{entity Work.Child} {entity work.Child(RTL)} {component Child} Child} {
     foreach label {U0 check_i U_B} {
