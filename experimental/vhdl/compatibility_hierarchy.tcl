@@ -212,7 +212,7 @@ proc ::vhdl_index::compatibility::hierarchy::body {model view source records sec
     dict for {key value} $claims {dict set state claims $key $value}
     if {$issues ne {}} {return [list {} {} [lindex $issues 0]]}
     set started [clock clicks -microseconds]
-    lassign [declarations_plan $model $view $source $records $section $owner] decls ids problem
+    lassign [declarations_plan $model $view $source $records $section $owner hierarchy] decls ids problem
     if {$problem ne {}} {return [list {} {} $problem]}
     dict set timings declaration_proof_us [expr {[clock clicks -microseconds] - $started}]
     set started [clock clicks -microseconds]

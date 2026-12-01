@@ -99,6 +99,23 @@ proc ::vhdl_index::compatibility::projection::interval {source view span} {
     return $result
 }
 
+# The caller has seen a qualification tick and has two more tokens in its
+# proved interval. The legacy framing ambiguity requires all three tokens
+# to be adjacent in the projected text.
+proc ::vhdl_index::compatibility::projection::qualified_character_span {source tape view ordinal start} {
+    set significant [dict get $tape significant]
+    set open [::vhdl_index::lexer::token $tape [lindex $significant [expr {$ordinal + 1}]]]
+    if {[lindex $open 0] ne "("} {return {}}
+    lassign [::vhdl_index::lexer::token $tape [lindex $significant [expr {$ordinal + 2}]]] kind _ end
+    if {$kind ne "character"} {return {}}
+    set span [list $start $end]
+    lassign [interval $source $view $span] first last
+    if {$first ne {} && [string range [dict get $view text] $first [expr {$first + 2}]] eq {'('}} {
+        return $span
+    }
+    return {}
+}
+
 proc ::vhdl_index::compatibility::projection::lower_bound {keys prefix} {
     set low 0
     set high [llength $keys]

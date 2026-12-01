@@ -95,7 +95,7 @@ proc ::vhdl_index::compatibility::architecture::processes_plan {model view sourc
         dict unset clauses $id
         lassign [process_header $source $row] header problem
         if {$problem ne {}} {return [list {} {} $problem]}
-        lassign [declarations_plan $model $view $source $records [dict create declarative $declaration] \
+        lassign [declarations_plan $model $view $source $records [dict create declarative $declaration code $code] \
             $id process] declarations declarationIds problem
         if {$problem ne {}} {return [list {} {} $problem]}
         lassign [sequence_plan $view $source $records $tape $edition $id $body] statements problem

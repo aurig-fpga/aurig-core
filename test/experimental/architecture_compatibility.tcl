@@ -106,6 +106,34 @@ type Array_Type is array (natural range <>) of bit;
 signal
 Late : Bits;}
 
+set path [fixture qualified-semicolon {entity e is end entity;
+architecture rtl of e is
+    signal before_c : character := ';';
+    constant C, D : character := character'(';');
+    signal after_c : character := character'( ';');
+begin
+end architecture;}]
+set arch [lindex [dict get [scan $path legacy declaration-qualified-semicolon] architectures] 0]
+set members [dict get $arch declarations]
+check grouped-legacy-names [lmap_test $members name] {before_c after_c C D}
+check grouped-truncated-init [dict get [lindex [dict get [lindex $members 2] args] 0] init] {character'('}
+
+set path [fixture nested-qualified-semicolon {entity e is end entity;
+architecture rtl of e is
+    constant C : character := f(character'(';'), 2);
+begin
+end architecture;}]
+set arch [lindex [dict get [scan $path] architectures] 0]
+check nested-qualified-init [dict get [lindex [dict get [lindex [dict get $arch declarations] 0] args] 0] init] \
+    {f(character'(';'), 2)}
+
+set path [fixture repeated-qualification {entity e is end entity;
+architecture rtl of e is
+    constant C : character := f(character'('a'), character'(';'));
+begin
+end architecture;}]
+scan $path legacy declaration-qualified-semicolon
+
 set fixtures [file join $core test experimental fixtures compatibility]
 set supported [file join $fixtures combinational.vhd.fixture]
 set result [scan $supported]

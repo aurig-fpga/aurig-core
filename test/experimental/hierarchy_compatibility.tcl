@@ -52,6 +52,26 @@ proc lmap_compat {rows key} {
     return $values
 }
 
+set path [fixture private-generate-initializer {G : for I in 0 to 1 generate
+    constant C : character := character'(';');
+begin
+    q <= '1';
+end generate;}]
+set arch [compare $path experimental]
+check omitted-generate-local [dict get $arch declarations] {}
+check generate-initializer-text [expr {[string first {character'(';')} \
+    [dict get [lindex [dict get $arch generates] 0] body]] >= 0}] 1
+
+set path [fixture nested-process-initializer {B : block is
+begin
+    p : process
+        variable C : character := character'(';');
+    begin
+        null;
+    end process;
+end block;}]
+compare $path legacy declaration-qualified-semicolon
+
 set nested [fixture nested {-- A generate header comment belongs to root comments.
 Outer : for I in 0 to 3 generate
     signal tmp : bit;

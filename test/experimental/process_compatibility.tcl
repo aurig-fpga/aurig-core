@@ -96,6 +96,12 @@ equal siblings [compare $path experimental] [list \
     {label {} sensitivity all body {null;} classification combinational line 29} \
     {label {} sensitivity {} body {} classification unknown line 32}]
 
+foreach kind {constant variable} {
+    set localPath [fixture qualified-$kind "p : process\n    $kind C : character := character'(';');\nbegin\n    null;\nend process;"]
+    set locals [dict get [lindex [compare $localPath legacy declaration-qualified-semicolon] 0] declarations]
+    equal qualified-local $locals [list [dict create kind $kind name C type character init {character'('} line 5]]
+}
+
 proc proof {path {limits {}}} {
     set model [::vhdl_index::analyze_with_reader $path 2008 [::vhdl_index::limits $limits]]
     return [::vhdl_index::compatibility::proof::project $model $path 1]

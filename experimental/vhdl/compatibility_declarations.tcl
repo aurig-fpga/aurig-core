@@ -105,6 +105,50 @@ proc ::vhdl_index::compatibility::architecture::object_issue {source tape editio
     return [bounded_issue $source $tape $edition $span expression architecture-initializer]
 }
 
+# Look only inside a proved initializer. The code view preserves newlines
+# and interior spacing, so it cannot join the four characters in this
+# prefilter. A simple literal or ordinary expression needs no token walk.
+proc ::vhdl_index::compatibility::architecture::initializer_semicolon {source tape code init} {
+    if {$init eq {} || [string first {'(';} [::vhdl_index::slice $source $init]] < 0} {return {}}
+    lassign [::vhdl_index::bounded::interval $tape $init] first last
+    set text [dict get $source text]
+    set depth 0
+    set enclosed {}
+    set uncertain 0
+    for {set i $first} {$i < $last} {incr i} {
+        lassign [token $tape $i] kind start
+        if {$kind eq "("} {
+            incr depth
+        } elseif {$kind eq ")" && $depth > 0} {
+            incr depth -1
+        } elseif {$kind eq "'"} {
+            set adjacent {}
+            if {$i + 2 < $last} {
+                set adjacent [projection::qualified_character_span $source $tape $code $i $start]
+            }
+            if {$adjacent eq {}} {
+                if {[string index $text [expr {$start + 2}]] eq "'"} {set uncertain 1}
+                continue
+            }
+            set end [lindex $adjacent 1]
+            set value [string index $text [expr {$end - 2}]]
+            if {$value eq ";"} {
+                if {$depth == 0 || $uncertain} {return [list exposed $adjacent]}
+                set enclosed $adjacent
+            } elseif {$value in {"(" ")" "'" "\""}} {
+                set uncertain 1
+            }
+            # The legacy helper consumes the opening parenthesis with the
+            # two ticks. The closing parenthesis still reduces its depth.
+            if {[string index $text [expr {$end + 1}]] eq "'"} {set uncertain 1}
+            incr i 2
+        }
+    }
+    if {$enclosed eq {}} {return {}}
+    if {$depth != 0 || $uncertain} {return [list exposed $enclosed]}
+    return [list enclosed $enclosed]
+}
+
 proc ::vhdl_index::compatibility::architecture::type_issue {source tape edition row} {
     set span [dict get $row span]
     if {![proof::basic_name [::vhdl_index::slice $source [dict get $row name_span]]]} {
@@ -132,11 +176,14 @@ proc ::vhdl_index::compatibility::architecture::type_issue {source tape edition 
     return [subtype_issue $source $tape $edition [dict get $row subtype_span] [dict get $row constraint_span]]
 }
 
+# The section carries the native declarative extent and the containing
+# architecture's comment-free code view. Hierarchy-local rows are private.
 proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture} {omittedComponents {}}} {
     set entries $omittedComponents
     set occurrences {}
     set tape [dict get $model tape]
     set edition [dict get $model edition]
+    set code [dict get $section code]
     foreach family {object type} {
         set outcome [::vhdl_index::query::direct $view $owner ${family}_declarations]
         if {![complete $outcome]} {
@@ -160,13 +207,14 @@ proc ::vhdl_index::compatibility::architecture::declarations_plan {model view so
         if {$family eq "component"} {continue}
         if {$family in {signal constant variable shared_variable}} {
             set problem [object_issue $source $tape $edition $row $kinds]
-            if {$problem eq {} && $omittedComponents ne {} && [dict get $row init_span] ne {}} {
-                # Check newly eligible neighbors for the legacy semicolon
-                # search mistaking the qualification opener for a literal.
-                set problem [qualified_character_issue $source $tape [dict get $section code] \
-                    [dict get $row init_span] [list {;}]]
-                if {$problem ne {}} {
-                    dict set problem reason component-neighbour-qualified-semicolon
+            if {$problem eq {} && $scope ne "hierarchy"} {
+                lassign [initializer_semicolon $source $tape $code [dict get $row init_span]] framing hazard
+                if {$framing eq "exposed"} {
+                    set problem [proof::issue unproved declaration-qualified-semicolon $hazard]
+                } elseif {$framing eq "enclosed" && $omittedComponents ne {}} {
+                    # Preserve the reviewed component omission profile's
+                    # existing refusal for enclosed collisions.
+                    set problem [proof::issue unproved component-neighbour-qualified-semicolon $hazard]
                 }
             }
         } else {

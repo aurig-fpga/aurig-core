@@ -131,7 +131,12 @@ foreach {name declarations statements why} {
     unrelated-decl {component child end component;
 attribute mark : string;} {} architecture-declaration-content
     neighbour-delimiter {component child end component;
-constant Truncated : character := character'(';');} {} component-neighbour-qualified-semicolon
+constant Truncated : character := character'(';');} {} declaration-qualified-semicolon
+    process-delimiter {component child end component;} {p : process
+    variable C : character := character'(';');
+begin
+    null;
+end process;} declaration-qualified-semicolon
     nested {} {g : if EN generate component child end component; begin end generate;} component-legacy-omission
     qualified-ambiguity {component child port (A, B : in bit); end component;} {
 u : Child port map (A => bit'('1'), B => d);} instance-qualified-character-literal
