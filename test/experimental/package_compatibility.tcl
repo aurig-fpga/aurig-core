@@ -159,6 +159,10 @@ foreach {name text} [list \
         duplicate "package Repeated is\nend package;\npackage repeated is\nend package;" \
         duplicate-field {package x is constant A, a : integer := 0; end package;} \
         procedure-prototype {package x is procedure omitted; end package;} \
+        early-textual-end {package schedule is
+    type Day is (Weekday, Weekend);
+    constant Today : Day := Weekend;
+end package schedule;} \
         qualified-value {package x is constant value : character := character'(';'); end package;} \
         malformed {package x is constant broken : integer := ; end package;} \
         truncated {package x is constant v : integer := 0;} \

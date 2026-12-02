@@ -12,38 +12,62 @@ proc ::vhdl_index::compatibility::packages::has_packages {units} {
     return 0
 }
 
-# Root scanner expressions can consume past the native terminator. Check
-# greedy patterns against the actual suffix when another unit can follow.
-# Package declarations use the shortest match, so their own extent suffices.
+# Legacy package declarations stop at the first matching textual end, even
+# inside a token. The native coordinates select the required match. Searching
+# for the closing expression once avoids the legacy reluctant .*? capture
+# walking the whole payload repeatedly. Whitespace after IS is consumed by
+# the scanner header, leaving the trailing line breaks before END intact.
+proc ::vhdl_index::compatibility::packages::declarative_text {source code unit first stop} {
+    set name [dict get $unit name]
+    if {![proof::basic_name $name]} {return {}}
+    set header [lindex [dict get $unit header_span] 1]
+    set ending [dict get $unit terminator_span]
+    lassign [projection::interval $source $code [list $header [lindex $ending 0]]] headerEnd endStart
+    if {$headerEnd eq {} || $endStart eq {}} {return {}}
+    set text [dict get $code text]
+    set head [string range $text $first [expr {$headerEnd - 1}]]
+    if {![regexp -nocase -- "^package\\s+$name\\s+is\$" $head] ||
+        ![string is space -strict [string index $text $headerEnd]]} {return {}}
+    set remainder [string range $text $headerEnd [expr {$stop - 1}]]
+    set closing [format {end(?:\s+package(?:\s+%1$s)?|\s+%1$s)?\s*;} $name]
+    if {![regexp -indices -nocase -- $closing $remainder matched] ||
+        $matched ne [list [expr {$endStart - $headerEnd}] [expr {$stop - $headerEnd - 1}]]} {
+        return {}
+    }
+    set body [string trimleft [string range $text $headerEnd [expr {$endStart - 1}]]]
+    set whole [string range $text $first [expr {$stop - 1}]]
+    if {$body ne {} && [string first $body $whole] != $endStart - $first - [string length $body]} {
+        return {}
+    }
+    return [list $body]
+}
+
+# The entity, architecture and package body patterns are greedy. Their
+# exact matches must agree with the native boundary in the actual suffix.
 proc ::vhdl_index::compatibility::packages::framing {source code unit} {
     set kind [dict get $unit kind]
-    set span [dict get $unit span]
-    lassign [projection::interval $source $code $span] first stop
+    lassign [projection::interval $source $code [dict get $unit span]] first stop
     if {$first eq {} || $stop eq {}} {return {}}
+    if {$kind eq "package"} {return [declarative_text $source $code $unit $first $stop]}
     set text [dict get $code text]
-    if {$kind eq "package"} {
-        set tail [string range $text $first [expr {$stop - 1}]]
-        set pattern $::aurig::core::util::re::re_package_decl
-    } else {
-        set tail [string range $text $first end]
-        set pattern [set ::aurig::core::util::re::re_$kind]
-    }
+    set tail [string range $text $first end]
+    set pattern [set ::aurig::core::util::re::re_$kind]
     if {![regexp -indices -nocase -- $pattern $tail matched envelope name payload]} {
         return {}
     }
-    if {$kind eq "package_body"} {
-        if {[lindex $matched 1] + $first >= $stop} {return {}}
-    } elseif {[lindex $matched 1] + $first + 1 != $stop} {
-        return {}
+    set matchedEnd [expr {[lindex $matched 1] + $first + 1}]
+    if {$kind ne "package_body"} {
+        if {$matchedEnd != $stop} {return {}}
+        return [list {}]
     }
-    if {$kind ni {package package_body}} {return [list {}]}
+
     lassign $name nameStart nameEnd
     lassign $payload payloadStart payloadEnd
-    if {[string range $tail $nameStart $nameEnd] ne [dict get $unit name] ||
-        $payloadStart < 0} {return {}}
     lassign [projection::interval $source $code [dict get $unit terminator_span]] endStart endStop
-    if {$endStart eq {} || $payloadEnd + $first + 1 != $endStart} {return {}}
-    set headerEnd [lindex [projection::interval $source $code [list [lindex [dict get $unit header_span] 1]]] 0]
+    if {$matchedEnd > $stop || [string range $tail $nameStart $nameEnd] ne [dict get $unit name] ||
+        $payloadStart < 0 || $endStart eq {} || $payloadEnd + $first + 1 != $endStart} {return {}}
+    set header [lindex [dict get $unit header_span] 1]
+    set headerEnd [lindex [projection::interval $source $code [list $header]] 0]
     if {$headerEnd eq {} ||
         [string trim [string range $tail [expr {$headerEnd - $first}] [expr {$payloadStart - 1}]]] ne {}} {
         return {}
