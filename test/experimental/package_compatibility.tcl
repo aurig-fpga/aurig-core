@@ -209,4 +209,5 @@ foreach {enabled edition reason} {0 2008 disabled 1 {} edition} {
     check disabled-reason [dict get $audit reason] $reason
     check disabled-arguments $::calls [list [list -in $path]]
 }
+source [file join [file dirname [info script]] support package_parity.tcl]
 puts [list PACKAGE-COMPATIBILITY-PASS [info patchlevel]]

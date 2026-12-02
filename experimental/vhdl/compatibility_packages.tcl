@@ -73,6 +73,9 @@ proc ::vhdl_index::compatibility::packages::framing {source code unit} {
         return {}
     }
     set body [string range $tail $payloadStart $payloadEnd]
+    # Within this profile the legacy raw-body loop advances by reading an
+    # LF-terminated line. A nonempty capture without LF can leave res unset.
+    if {$body ne {} && [string first "\n" $body] < 0} {return {}}
     # The scanner locates the start of this group by a first-occurrence
     # search. Its physical coordinates must agree when it contains rows.
     if {[string trim $body] ne {} && [string first $body $tail] != $payloadStart} {return {}}
@@ -87,6 +90,76 @@ proc ::vhdl_index::compatibility::packages::unique_names {rows} {
         dict set seen $name 1
     }
     return 1
+}
+
+# Match the formal query to the native specification and account for every
+# item and separator within the source delimiters. An absent clause has a
+# proved empty inventory and only trivia between the adjacent tokens.
+proc ::vhdl_index::compatibility::packages::formal_extent {source view records row} {
+    set spec [dict get $row specification_span]
+    set id [dict get $row occurrence_id]
+    set expected [::vhdl_index::regions::identity $view [list specification [lindex $spec 0]]]
+    if {$id ne $expected} {return {}}
+    set owner [::vhdl_index::regions::region $view $id]
+    if {[dict get $owner availability] ne "proved" || [dict get $owner span] ne $spec ||
+        [dict get $owner inventory_span] ne $spec ||
+        [dict get $owner parent_id] ne [dict get $row owner_occurrence_id]} {
+        return {}
+    }
+
+    set outcome [::vhdl_index::query::direct $view $id formal_parameters]
+    foreach key {availability completeness validation evidence rows} {
+        if {![dict exists $outcome $key]} {return {}}
+    }
+    if {![architecture::complete $outcome] || [dict get $outcome evidence] ne {}} {return {}}
+    set formals [dict get $outcome rows]
+
+    set before [lindex [dict get $row designator_span] 1]
+    set nextToken [expr {[dict get $row subprogram_kind] eq "function" ? "return_keyword_span" : "terminator_span"}]
+    set after [lindex [dict get $row $nextToken] 0]
+    if {$after eq {} || $before > $after} {return {}}
+    if {![dict exists $row parameters]} {
+        if {$formals ne {} || ![projection::gap_empty $source $records $before $after]} {return {}}
+        return [list {}]
+    }
+    set form [dict get $row parameters]
+    lassign [dict get $form open_span] opening first
+    lassign [dict get $form close_span] last closing
+    if {[dict get $form status] ne "parsed" || $opening < $before || $closing > $after || $first >= $last ||
+        [::vhdl_index::slice $source [dict get $form open_span]] ne "(" ||
+        [::vhdl_index::slice $source [dict get $form close_span]] ne ")" ||
+        ![projection::gap_empty $source $records $before $opening] ||
+        ![projection::gap_empty $source $records $closing $after]} {
+        return {}
+    }
+    set items [dict get $form items]
+    set separators [dict get $form separator_spans]
+    if {$items eq {} || [llength $formals] != [llength $items] ||
+        [llength $separators] != [llength $items] - 1} {
+        return {}
+    }
+
+    set entries {}
+    foreach formal $formals item $items separator [linsert $separators end {}] {
+        lassign [dict get $item span] from to
+        set occurrence [::vhdl_index::regions::identity $view [list parameter $from]]
+        if {[dict get $item status] ne "parsed" ||
+            $formal ne [dict merge $item [dict create occurrence_id $occurrence owner_occurrence_id $id]]} {
+            return {}
+        }
+        lappend entries [list $from $to $item]
+        if {$separator ne {}} {
+            if {[::vhdl_index::slice $source $separator] ne ";"} {return {}}
+            lassign $separator from to
+            lappend entries [list $from $to [dict create span $separator]]
+        }
+    }
+    set extent [list $first $last]
+    set tape [dict get $view result tape]
+    if {[architecture::partition $source $records $tape $extent $entries package-formal-coverage] ne {}} {
+        return {}
+    }
+    return [list $extent]
 }
 
 proc ::vhdl_index::compatibility::packages::signature {source view records code row isBody} {
@@ -105,21 +178,25 @@ proc ::vhdl_index::compatibility::packages::signature {source view records code 
         if {![proof::basic_name $result]} {return {}}
     }
     set params {}
-    if {[dict exists $row parameters]} {
-        set form [dict get $row parameters]
-        set formals [::vhdl_index::query::direct $view [dict get $row occurrence_id] formal_parameters]
-        if {$isBody || [dict get $row parameter_keyword_span] ne {} || ![architecture::complete $formals]} {
+    set hasParameters [dict exists $row parameters]
+    if {$isBody} {
+        if {$hasParameters} {return {}}
+    } else {
+        # The legacy scanner omits parameterless procedure prototypes.
+        if {(!$hasParameters && $kind eq "procedure") ||
+            ($hasParameters && [dict get $row parameter_keyword_span] ne {})} {
             return {}
         }
-        set span [list [lindex [dict get $form open_span] 1] [lindex [dict get $form close_span] 0]]
+        set proved [formal_extent $source $view $records $row]
+        if {$proved eq {}} {return {}}
+        lassign $proved span
+    }
+    if {$hasParameters} {
         set params [architecture::lexical_text $source $code $span]
         # The legacy scanner stores the raw parameter string, ending at
         # the matching parenthesis. Restrict its framing to ordinary
         # formals without nested punctuation or initializer text.
         if {![regexp {^[a-zA-Z0-9_:;,[:space:]]+$} $params]} {return {}}
-    } elseif {$kind eq "procedure" && !$isBody} {
-        # The legacy scanner omits parameterless procedure prototypes.
-        return {}
     }
     return [list $name $loc $result [::aurig::core::analyze::_comment_for $records $start] $params]
 }
