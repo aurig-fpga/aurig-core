@@ -125,11 +125,12 @@ proc ::vhdl_index::compatibility::packages::formal_extent {source view records r
     set form [dict get $row parameters]
     lassign [dict get $form open_span] opening first
     lassign [dict get $form close_span] last closing
+    set text [dict get $source text]
     if {[dict get $form status] ne "parsed" || $opening < $before || $closing > $after || $first >= $last ||
-        [::vhdl_index::slice $source [dict get $form open_span]] ne "(" ||
-        [::vhdl_index::slice $source [dict get $form close_span]] ne ")" ||
-        ![projection::gap_empty $source $records $before $opening] ||
-        ![projection::gap_empty $source $records $closing $after]} {
+        $first != $opening + 1 || $closing != $last + 1 ||
+        [string index $text $opening] ne "(" || [string index $text $last] ne ")" ||
+        ($before != $opening && ![projection::gap_empty $source $records $before $opening]) ||
+        ($closing != $after && ![projection::gap_empty $source $records $closing $after])} {
         return {}
     }
     set items [dict get $form items]
@@ -139,27 +140,30 @@ proc ::vhdl_index::compatibility::packages::formal_extent {source view records r
         return {}
     }
 
-    set entries {}
+    set cursor $first
     foreach formal $formals item $items separator [linsert $separators end {}] {
         lassign [dict get $item span] from to
         set occurrence [::vhdl_index::regions::identity $view [list parameter $from]]
         if {[dict get $item status] ne "parsed" ||
-            $formal ne [dict merge $item [dict create occurrence_id $occurrence owner_occurrence_id $id]]} {
+            $formal ne [dict merge $item [dict create occurrence_id $occurrence owner_occurrence_id $id]] ||
+            $from < $cursor || $to <= $from || $to > $last ||
+            ($from != $cursor && ![projection::gap_empty $source $records $cursor $from])} {
             return {}
         }
-        lappend entries [list $from $to $item]
+        set cursor $to
         if {$separator ne {}} {
-            if {[::vhdl_index::slice $source $separator] ne ";"} {return {}}
-            lassign $separator from to
-            lappend entries [list $from $to [dict create span $separator]]
+            lassign $separator mark next
+            if {$mark < $cursor || $next > $last || $next != $mark + 1 || [string index $text $mark] ne ";" ||
+                ($mark != $cursor && ![projection::gap_empty $source $records $cursor $mark])} {
+                return {}
+            }
+            set cursor $next
         }
     }
-    set extent [list $first $last]
-    set tape [dict get $view result tape]
-    if {[architecture::partition $source $records $tape $extent $entries package-formal-coverage] ne {}} {
+    if {$cursor != $last && ![projection::gap_empty $source $records $cursor $last]} {
         return {}
     }
-    return [list $extent]
+    return [list [list $first $last]]
 }
 
 proc ::vhdl_index::compatibility::packages::signature {source view records code row isBody} {
