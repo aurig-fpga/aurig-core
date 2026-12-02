@@ -166,10 +166,11 @@ proc ::vhdl_index::compatibility::architecture::type_issue {source tape edition 
     return [subtype_issue $source $tape $edition [dict get $row subtype_span] [dict get $row constraint_span]]
 }
 
-# The section carries the native declarative extent and the containing
-# architecture's comment-free code view. Hierarchy-local rows are private.
-proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture} {omittedComponents {}}} {
-    set entries $omittedComponents
+# The section carries the native declarative extent and comment-free code
+# view. Other entries have their own compatibility proof and still occupy
+# space in this owner's partition.
+proc ::vhdl_index::compatibility::architecture::declarations_plan {model view source records section owner {scope architecture} {otherEntries {}}} {
+    set entries {}
     set occurrences {}
     set tape [dict get $model tape]
     set edition [dict get $model edition]
@@ -186,21 +187,31 @@ proc ::vhdl_index::compatibility::architecture::declarations_plan {model view so
         }
     }
     set entries [lsort -integer -index 0 $entries]
-    set problem [partition $source $records $tape [dict get $section declarative] $entries architecture-declaration-content]
+    set occupied $entries
+    if {$otherEntries ne {}} {
+        set occupied [lsort -integer -index 0 [concat $entries $otherEntries]]
+    }
+    set problem [partition $source $records $tape [dict get $section declarative] $occupied architecture-declaration-content]
     if {$problem ne {}} {return [list {} {} $problem]}
-    set kinds [expr {$scope eq "process" ? {variable constant} : {signal constant}}]
+    switch -- $scope {
+        process - package-local {set kinds {variable constant}}
+        package-body {set kinds constant}
+        default {set kinds {signal constant}}
+    }
     set projection {}
     foreach kind [concat $kinds type] {dict set projection $kind {}}
     foreach entry $entries {
         lassign $entry from to row
         set family [dict get $row kind]
-        if {$family eq "component"} {continue}
         if {$family in {signal constant variable shared_variable}} {
             set problem [object_issue $source $tape $edition $row $kinds]
-            if {$problem eq {} && $scope ne "hierarchy"} {
+            if {$problem eq {} && $scope in {architecture process}} {
                 set problem [initializer_framing_issue $source $tape $code [dict get $row init_span]]
             }
         } else {
+            if {$scope eq "package-local"} {
+                return [list {} {} [proof::issue unsupported package-local-type $row]]
+            }
             set problem [type_issue $source $tape $edition $row]
             set family type
         }
@@ -251,6 +262,8 @@ proc ::vhdl_index::compatibility::architecture::declaration_rows {source records
                 if {$scope eq "architecture"} {
                     set item [dict create kind $kind name $name line $line args [list $args {}]]
                     set item [dict merge $item $top]
+                } elseif {$scope eq "package"} {
+                    set item [dict merge [dict create kind $kind name $name line $line] $args]
                 } elseif {$family eq "type"} {
                     set item [dict merge [dict create kind $kind name $name line $line] $top]
                 } else {

@@ -435,13 +435,17 @@ proc ::vhdl_index::compatibility::proof::project {model path {full 0}} {
     set fullEligible 0
     set pair [expr {$full && $reasons eq "architectures" &&
         [::vhdl_index::compatibility::architecture::pair $units]}]
+    set packageProfile [expr {$full && $reasons in {
+        packages package_bodies {packages package_bodies} {architectures packages}
+        {architectures package_bodies} {architectures packages package_bodies}
+    } && [::vhdl_index::compatibility::packages::has_packages $units]}]
     if {$pair} {
         set arch [lindex $units 1]
         set process [::vhdl_index::compatibility::architecture::deferred_process $view $arch]
     }
     if {$pair && $process ne {}} {
         dict set claims architectures [claim {} [list [dict get $arch occurrence_id]] [list $process]]
-    } elseif {$full && ($narrowEligible || $pair)} {
+    } elseif {$full && ($narrowEligible || $pair || $packageProfile)} {
         set profile [::vhdl_index::compatibility::profile $model $source $view $units $inventory $interfaces $path]
         set claims [dict merge $claims [dict get $profile fields]]
         set timing [dict merge $timing [dict get $profile timings]]

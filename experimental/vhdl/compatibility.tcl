@@ -7,6 +7,7 @@ source [file join [file dirname [info script]] compatibility_comments.tcl]
 source [file join [file dirname [info script]] compatibility_text.tcl]
 source [file join [file dirname [info script]] compatibility_interfaces.tcl]
 source [file join [file dirname [info script]] compatibility_architecture.tcl]
+source [file join [file dirname [info script]] compatibility_packages.tcl]
 if {[info commands ::vhdl_index::bounded::parse] eq {}} {
     source [file join [file dirname [info script]] bounded.tcl]
 }
@@ -104,13 +105,19 @@ proc ::vhdl_index::compatibility::profile {model source view units context inter
     set tape [dict get $model tape]
     set textTime 0
     set interfaceIds {}
-    set pair [architecture::pair $units]
+    set designUnits $units
+    set packageFields {}
+    if {[proof::valid $commentProof] && [packages::has_packages $units]} {
+        lassign [packages::project $model $source $view $records $units $path] designUnits packageFields packageIssues
+        lappend issues {*}$packageIssues
+    }
+    set pair [architecture::pair $designUnits]
     if {![proof::valid $commentProof]} {
         # Code extents from a refused inventory cannot prove layout or ownership.
-    } elseif {[llength $units] > 1 && !$pair} {
+    } elseif {[llength $designUnits] > 1 && !$pair} {
         lappend issues [proof::issue unproved multiple-design-units $id]
-    } elseif {$units ne {}} {
-        set unit [lindex $units 0]
+    } elseif {$designUnits ne {}} {
+        set unit [lindex $designUnits 0]
         set owner [dict get $unit occurrence_id]
         if {[dict get $unit kind] ne "entity"} {
             lappend issues [proof::issue unsupported design-unit $owner]
@@ -130,7 +137,7 @@ proc ::vhdl_index::compatibility::profile {model source view units context inter
     set afterLayout [clock clicks -microseconds]
     set attachment {}
     set attachmentIds {}
-    if {$issues eq {} && $units ne {}} {
+    if {$issues eq {} && $designUnits ne {}} {
         set owner [dict get $unit occurrence_id]
         lappend attachmentIds $owner
         set text [comments::entity $public [proof::at $source [dict get $unit header_span]]]
@@ -155,8 +162,9 @@ proc ::vhdl_index::compatibility::profile {model source view units context inter
         metadata_us [expr {$afterMetadata - $afterComments}] source_text_us $textTime \
         interface_proof_us [expr {$afterLayout - $afterMetadata - $textTime}] \
         attachment_us [expr {[clock clicks -microseconds] - $afterLayout}]]
+    set fields [dict merge $fields $packageFields]
     if {$pair && $issues eq {}} {
-        lassign $units entity arch
+        lassign $designUnits entity arch
         lassign [architecture::project $model $source $view $records $entity $arch $path] archFields archTiming
         set fields [dict merge $fields $archFields]
         set timing [dict merge $timing $archTiming]
@@ -197,5 +205,8 @@ proc ::vhdl_index::compatibility::assemble {assessment result} {
         lappend entities $entity
     }
     dict set result entities $entities
+    if {[dict exists $fields package_body]} {
+        dict set result package_body [dict get $fields package_body rows]
+    }
     return $result
 }

@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2024-2026 LogiMentor S.r.l.
+
+namespace eval ::vhdl_index::compatibility::packages {
+    namespace path ::vhdl_index::compatibility
+}
+
+proc ::vhdl_index::compatibility::packages::has_packages {units} {
+    foreach unit $units {
+        if {[dict get $unit kind] in {package package_body}} {return 1}
+    }
+    return 0
+}
+
+# Root scanner expressions can consume past the native terminator. Check
+# greedy patterns against the actual suffix when another unit can follow.
+# Package declarations use the shortest match, so their own extent suffices.
+proc ::vhdl_index::compatibility::packages::framing {source code unit} {
+    set kind [dict get $unit kind]
+    set span [dict get $unit span]
+    lassign [projection::interval $source $code $span] first stop
+    if {$first eq {} || $stop eq {}} {return {}}
+    set text [dict get $code text]
+    if {$kind eq "package"} {
+        set tail [string range $text $first [expr {$stop - 1}]]
+        set pattern $::aurig::core::util::re::re_package_decl
+    } else {
+        set tail [string range $text $first end]
+        set pattern [set ::aurig::core::util::re::re_$kind]
+    }
+    if {![regexp -indices -nocase -- $pattern $tail matched envelope name payload]} {
+        return {}
+    }
+    if {$kind eq "package_body"} {
+        if {[lindex $matched 1] + $first >= $stop} {return {}}
+    } elseif {[lindex $matched 1] + $first + 1 != $stop} {
+        return {}
+    }
+    if {$kind ni {package package_body}} {return [list {}]}
+    lassign $name nameStart nameEnd
+    lassign $payload payloadStart payloadEnd
+    if {[string range $tail $nameStart $nameEnd] ne [dict get $unit name] ||
+        $payloadStart < 0} {return {}}
+    lassign [projection::interval $source $code [dict get $unit terminator_span]] endStart endStop
+    if {$endStart eq {} || $payloadEnd + $first + 1 != $endStart} {return {}}
+    set headerEnd [lindex [projection::interval $source $code [list [lindex [dict get $unit header_span] 1]]] 0]
+    if {$headerEnd eq {} ||
+        [string trim [string range $tail [expr {$headerEnd - $first}] [expr {$payloadStart - 1}]]] ne {}} {
+        return {}
+    }
+    set body [string range $tail $payloadStart $payloadEnd]
+    # The scanner locates the start of this group by a first-occurrence
+    # search. Its physical coordinates must agree when it contains rows.
+    if {[string trim $body] ne {} && [string first $body $tail] != $payloadStart} {return {}}
+    return [list $body]
+}
+
+proc ::vhdl_index::compatibility::packages::unique_names {rows} {
+    set seen {}
+    foreach row $rows {
+        set name [string tolower [dict get $row name]]
+        if {[dict exists $seen $name]} {return 0}
+        dict set seen $name 1
+    }
+    return 1
+}
+
+proc ::vhdl_index::compatibility::packages::signature {source view records code row isBody} {
+    set designator [dict get $row designator_span]
+    set name [::vhdl_index::slice $source $designator]
+    set kind [dict get $row subprogram_kind]
+    set start [proof::at $source [dict get $row specification_span]]
+    set loc [proof::at $source $designator]
+    set result {}
+    if {[dict get $row designator_kind] ne "identifier" || ![proof::basic_name $name] ||
+        $start != $loc || [dict exists $row generic_parameters]} {
+        return {}
+    }
+    if {$kind eq "function"} {
+        set result [::vhdl_index::slice $source [dict get $row return_type_span]]
+        if {![proof::basic_name $result] ||
+            $start != [proof::at $source [dict get $row return_type_span]]} {return {}}
+    }
+    set params {}
+    if {[dict exists $row parameters]} {
+        set form [dict get $row parameters]
+        set formals [::vhdl_index::query::direct $view [dict get $row occurrence_id] formal_parameters]
+        if {$isBody || [dict get $row parameter_keyword_span] ne {} || ![architecture::complete $formals]} {
+            return {}
+        }
+        set span [list [lindex [dict get $form open_span] 1] [lindex [dict get $form close_span] 0]]
+        set params [architecture::lexical_text $source $code $span]
+        # The legacy scanner stores the raw parameter string, ending at
+        # the matching parenthesis. Restrict its framing to ordinary
+        # formals without nested punctuation or initializer text.
+        if {![regexp {^[a-zA-Z0-9_:;,[:space:]]+$} $params]} {return {}}
+    } elseif {$kind eq "procedure" && !$isBody} {
+        # The legacy scanner omits parameterless procedure prototypes.
+        return {}
+    }
+    return [list $name $loc $result [::aurig::core::analyze::_comment_for $records $start] $params]
+}
+
+# Function/procedure bodies are structurally owned by the native frontend.
+# Their sequential spans are opaque there. Qualify only a bounded return
+# expression or a null statement before promising the complete body row.
+proc ::vhdl_index::compatibility::packages::body_row {model source view records code row signature} {
+    lassign $signature name line returnType comment
+    set kind [dict get $row subprogram_kind]
+    set owner [dict get $row occurrence_id]
+    set local [::vhdl_index::regions::region $view $owner]
+    set declarative [dict get $row declarative_span]
+    set tape [dict get $model tape]
+    set extent [dict get $row sequential_span]
+    set ending [architecture::lexical_text $source $code [dict get $row terminator_span]]
+    if {[dict get $row body_status] ne "parsed" || [dict get $local availability] ne "proved" ||
+        [dict get $local inventory_span] ne $declarative ||
+        [dict get $local parent_id] ne [dict get $row owner_occurrence_id] ||
+        [dict get $local span] ne [dict get $row span] ||
+        ![projection::whole_lines $source $records [dict get $row span]] ||
+        ![regexp -nocase -- "^end\\s+${kind}(?:\\s+$name)?\\s*;\$" $ending]} {
+        return {}
+    }
+    lassign [::vhdl_index::bounded::interval $tape $extent] first last
+    if {$last - $first < 2} {return {}}
+    lassign [architecture::token $tape $first] head _ from
+    lassign [architecture::token $tape [expr {$last-1}]] tail to _
+    if {$tail ne ";"} {return {}}
+    if {$kind eq "function"} {
+        if {$head ne "return" || $from >= $to ||
+            [architecture::bounded_issue $source $tape [dict get $model edition] \
+                [list $from $to] expression package-return] ne {}} {return {}}
+    } elseif {$head ne "null" || $last - $first != 2} {
+        return {}
+    }
+    set section [dict create code $code declarative $declarative]
+    lassign [architecture::declarations_plan $model $view $source $records $section $owner package-local] \
+        plan ids issue
+    if {$issue ne {}} {return {}}
+    set declarations [architecture::declaration_rows $source $records $code $plan package-local]
+    if {![unique_names $declarations]} {return {}}
+    set item [dict create kind $kind name $name line $line body {}]
+    if {$kind eq "function"} {
+        dict set item return $returnType
+        dict set item purity [dict get $row effective_purity]
+    }
+    if {$comment ne {}} {dict set item comment $comment}
+    if {$declarations ne {}} {dict set item body_declarations $declarations}
+    return $item
+}
+
+proc ::vhdl_index::compatibility::packages::project_unit {model source view records code unit path payload} {
+    set span [dict get $unit span]
+    set id [dict get $unit occurrence_id]
+    set address [list region [lindex $span 0]]
+    set kind [dict get $unit kind]
+    if {![architecture::complete [::vhdl_index::regions::coverage $view $id unit_boundaries]] ||
+        ![dict exists $view rows $address] || ![proof::basic_name [dict get $unit name]]} {
+        return [list {} [proof::issue unavailable package-owner $id]]
+    }
+    set owner [::vhdl_index::regions::identity $view $address]
+    set region [::vhdl_index::regions::region $view $owner]
+    set extent [list [lindex [dict get $unit header_span] 1] [lindex [dict get $unit terminator_span] 0]]
+    if {[dict get $region availability] ne "proved" || [dict get $region parent_id] ne $id ||
+        [dict get $region span] ne $span || [dict get $region inventory_span] ne $extent} {
+        return [list {} [proof::issue unavailable package-owner $region]]
+    }
+    set tape [dict get $model tape]
+    set issue [architecture::protected_issue $source $tape $span]
+    if {$issue ne {}} {return [list {} $issue]}
+    if {[string first {'('} $payload] >= 0} {
+        return [list {} [proof::issue unproved package-qualified-character $id]]
+    }
+
+    set isBody [expr {$kind eq "package_body"}]
+    set inventory [expr {$isBody ? "subprogram_bodies" : "subprogram_specifications"}]
+    set outcome [::vhdl_index::query::direct $view $owner $inventory]
+    if {![architecture::complete $outcome]} {
+        return [list {} [proof::issue unavailable package-subprogram-inventory $outcome]]
+    }
+    set entries {}
+    set functions {}
+    set procedures {}
+    foreach row [dict get $outcome rows] {
+        set occurrence [dict get $row occurrence_id]
+        set signature [signature $source $view $records $code $row $isBody]
+        if {$signature eq {}} {return [list {} [proof::issue unsupported package-signature $occurrence]]}
+        lassign $signature name line returnType comment params
+        if {$isBody} {
+            set item [body_row $model $source $view $records $code $row $signature]
+            if {$item eq {}} {return [list {} [proof::issue unproved package-subprogram-body $occurrence]]}
+        } else {
+            if {[dict get $row category] ne "declaration"} {
+                return [list {} [proof::issue unsupported package-subprogram-specification $occurrence]]
+            }
+            set subkind [dict get $row subprogram_kind]
+            set item [dict create kind $subkind name $name line $line]
+            if {$subkind eq "function"} {dict set item return $returnType}
+            dict set item params $params
+            if {$subkind eq "function"} {dict set item purity [dict get $row effective_purity]}
+            if {$comment ne {}} {dict set item comment $comment}
+        }
+        set from [lindex [dict get $row span] 0]
+        set to [lindex [dict get $row terminator_span] 1]
+        lappend entries [list $from $to $row]
+        if {[dict get $item kind] eq "function"} {
+            lappend functions $item
+        } else {
+            lappend procedures $item
+        }
+    }
+
+    set section [dict create code $code declarative $extent]
+    set scope [expr {$isBody ? "package-body" : "package"}]
+    lassign [architecture::declarations_plan $model $view $source $records $section $owner $scope $entries] \
+        plan ids issue
+    if {$issue ne {}} {return [list {} $issue]}
+    set objects [architecture::declaration_rows $source $records $code [dict remove $plan type] package]
+    set types [architecture::declaration_rows $source $records $code [dict create type [dict get $plan type]] package]
+    set declared [concat $objects $functions $types $procedures]
+    if {![unique_names $declared]} {
+        return [list {} [proof::issue unproved package-member-name $id]]
+    }
+    set item [dict create name [dict get $unit name] file $path line [proof::at $source $span]]
+    if {$isBody} {
+        dict set item body $payload
+        dict set item procedures $procedures
+        dict set item functions $functions
+    } else {
+        dict set item declarative $payload
+        dict set item declarations $declared
+        foreach field {components generics ports} {dict set item $field {}}
+    }
+    return [list $item {}]
+}
+
+proc ::vhdl_index::compatibility::packages::project {model source view records units path} {
+    set design {}
+    set declarations {}
+    set bodies {}
+    set declarationIds {}
+    set bodyIds {}
+    set seen {}
+    set issues {}
+    set code [projection::code_view $source $records [list 0 [dict get $source length]] 0]
+    foreach unit $units {
+        set kind [dict get $unit kind]
+        set id [dict get $unit occurrence_id]
+        if {$kind ni {package package_body entity architecture}} {
+            lappend issues [proof::issue unsupported package-file-unit $id]
+            continue
+        }
+        if {$kind in {entity architecture}} {lappend design $unit}
+        set framed [framing $source $code $unit]
+        if {$framed eq {} || ![projection::whole_lines $source $records [dict get $unit span]]} {
+            lappend issues [proof::issue unproved package-file-framing $id]
+            continue
+        }
+        if {$kind in {entity architecture}} {continue}
+        set key [list $kind [string tolower [dict get $unit name]]]
+        if {[dict exists $seen $key] || ($kind eq "package_body" && $bodies ne {})} {
+            lappend issues [proof::issue unproved package-unit-inventory $id]
+            continue
+        }
+        dict set seen $key 1
+        lassign [project_unit $model $source $view $records $code $unit $path [lindex $framed 0]] item issue
+        if {$issue ne {}} {
+            lappend issues $issue
+            continue
+        }
+        if {$kind eq "package_body"} {
+            lappend bodies $item
+            lappend bodyIds $id
+        } else {
+            lappend declarations $item
+            lappend declarationIds $id
+        }
+    }
+    set fields [dict create packages [proof::claim $declarations $declarationIds $issues] \
+        package_bodies [proof::claim $bodies $bodyIds $issues]]
+    if {$issues eq {} && $bodies ne {}} {
+        set body [lindex $bodies 0]
+        set singular [dict create name [dict get $body name] file_name $path body [dict get $body body] \
+            line [dict get $body line]]
+        dict set fields package_body [proof::claim $singular $bodyIds {}]
+    }
+    return [list $design $fields $issues]
+}

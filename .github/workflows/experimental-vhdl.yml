@@ -18,7 +18,7 @@ env:
     nested_packages blocks generate_scopes association_lists instantiation_statements shared_map_sites
     concurrent_assertions concurrent_calls concurrent_assignments process_headers concurrent_coverage sequential_leaves sequential_controls
     relative_external_lexing abstract_literal_lexing bounded_grammar payload_validation compatibility compatibility_comments initialization_isolation architecture_compatibility process_compatibility instance_compatibility hierarchy_compatibility
-    component_omission intentional_hierarchy qualified_reconciliation
+    component_omission intentional_hierarchy qualified_reconciliation package_compatibility
 
 jobs:
   linux-smoke:
