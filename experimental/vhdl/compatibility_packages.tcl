@@ -145,7 +145,10 @@ proc ::vhdl_index::compatibility::packages::formal_extent {source view records r
         lassign [dict get $item span] from to
         set occurrence [::vhdl_index::regions::identity $view [list parameter $from]]
         if {[dict get $item status] ne "parsed" ||
-            $formal ne [dict merge $item [dict create occurrence_id $occurrence owner_occurrence_id $id]] ||
+            ![dict exists $formal status] || ![dict exists $formal span] ||
+            ![dict exists $formal occurrence_id] || ![dict exists $formal owner_occurrence_id] ||
+            [dict get $formal status] ne "parsed" || [dict get $formal span] ne [dict get $item span] ||
+            [dict get $formal occurrence_id] ne $occurrence || [dict get $formal owner_occurrence_id] ne $id ||
             $from < $cursor || $to <= $from || $to > $last ||
             ($from != $cursor && ![projection::gap_empty $source $records $cursor $from])} {
             return {}
