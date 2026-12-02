@@ -78,8 +78,7 @@ proc ::vhdl_index::compatibility::packages::signature {source view records code 
     }
     if {$kind eq "function"} {
         set result [::vhdl_index::slice $source [dict get $row return_type_span]]
-        if {![proof::basic_name $result] ||
-            $start != [proof::at $source [dict get $row return_type_span]]} {return {}}
+        if {![proof::basic_name $result]} {return {}}
     }
     set params {}
     if {[dict exists $row parameters]} {

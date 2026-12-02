@@ -140,6 +140,8 @@ entity plain is
   );
 end plain;
 }]
+exact package experimental 1 2008 -in [fixture package {package p is end package;}]
+exact package_body experimental 1 2008 -in [fixture package_body {package body p is end package body;}]
 foreach {name reason code} {
     multiple multiple-design-units {entity e is end entity;
 entity f is end entity;}
@@ -160,8 +162,13 @@ entity e is end entity;}
     statements entity-local-content {entity e is begin assert false; end entity;}
     architecture process-wait {entity e is end entity;
 architecture rtl of e is begin process begin wait; end process; end architecture;}
-    package outside-profile {package p is end package;}
-    package_body outside-profile {package body p is end package body;}
+    package-unsupported outside-profile {package p is new work.other generic map (1);}
+    package-body-unsupported package-signature {package body p is
+procedure drive(signal q : out bit) is
+begin
+null;
+end procedure drive;
+end package body p;}
     configuration outside-profile {configuration c of e is for rtl end for; end configuration;}
     malformed context-syntax {use work.pkg.;
 entity e is end entity;}
