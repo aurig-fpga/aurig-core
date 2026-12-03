@@ -63,6 +63,7 @@ source [file join $dir analyze schema.tcl]
 source [file join $dir analyze queries.tcl]
 source [file join $dir analyze parser_utils.tcl]
 source [file join $dir analyze vhdlscan.tcl]
+source [file join $dir analyze context_scan.tcl]
 
 # Project-manifest schema infrastructure (::aurig::core::schema): load + normalize
 # + validate the canonical AURIG manifest, and the parser-class consumer

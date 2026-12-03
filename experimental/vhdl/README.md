@@ -107,3 +107,35 @@ legacy path. The trial preserves grouped interface names and expands qualified
 multi-name context clauses. Routing evidence stays in the caller's private
 diagnostic variable. The command signature and diagnostic fields are private and
 revision-specific.
+
+## Revision-qualified Core compatibility entry
+
+On this experimental revision, load `aurig::core` through the selected checkout
+and check that both `::aurig::core::analyze::vhdlscan_context_capability` and
+`::aurig::core::analyze::vhdlscan_with_context` exist. The capability returns
+contract revision `1`. The package version remains 0.2.0. Pin the source
+revision separately. Existing `vhdlscan` and `scan_project` calls use legacy.
+
+The file entry accepts `context scannerArgs ?diagnosticVar?`. For example:
+
+```tcl
+set source [dict create path [file normalize $path] interpretation file]
+set evidence [dict create state known value 2008 kind explicit-file scope $source]
+set context [dict create route experimental source $source edition $evidence]
+set parsed [::aurig::core::analyze::vhdlscan_with_context $context [list -in $path] route]
+```
+
+Use a known value only with an applicable declaration from the occurrence's
+configuration or a reviewed current compile command. For file-set evidence use
+`kind fileset`, `interpretation canonical` or `raw`, and the same project,
+library and file set in the source and claim. Evidence states `unknown`,
+`conflicting` and `unsupported` retain the original scanner call. The original
+argv is a single list and is forwarded intact on refusal. An optional caller
+variable receives a small routing observation. The parse dictionary stays the
+legacy shape. Unexpected adapter errors propagate with Tcl options.
+
+`::aurig::core::schema::scan_project_with_context path ?diagnosticVar?` opts
+into this route during canonical top lookup. Its optional variable receives
+per-probe routing observations. The canonical overlay rules and project view
+stay the same. Raw collection and its consumers keep their own interpretation.
+These interfaces are experimental and qualified against the selected revision.

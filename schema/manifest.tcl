@@ -1049,6 +1049,43 @@ proc ::aurig::core::schema::load_manifest {path} {
 proc ::aurig::core::schema::scan_project {path} {
     lassign [::aurig::core::schema::load_manifest $path] cfg warns
 
+    set view [::aurig::core::schema::_project_view $path $cfg]
+    # top name->file resolution (the one place core does MORE than build).
+    lassign [::aurig::core::schema::_resolve_top $cfg [dict get $view project_root] [dict get $view file_sets rtl]] top_file top_warn
+    dict set view top_file $top_file
+    if {$top_warn ne ""} { lappend warns $top_warn }
+
+    dict set view warnings $warns
+    return $view
+}
+
+# Experimental canonical project entry. Select the same VHDL sources as
+# scan_project and attach evidence only while resolving the top.
+proc ::aurig::core::schema::scan_project_with_context {path {diagnosticVar ""}} {
+    set observations {}
+    set code [catch {
+        lassign [::aurig::core::schema::load_manifest $path] cfg warns
+        set view [::aurig::core::schema::_project_view $path $cfg]
+        set rtl [dict get $view file_sets rtl]
+        set contexts [::aurig::core::schema::_top_contexts $path $rtl]
+        set observe [expr {$diagnosticVar eq "" ? "" : "observations"}]
+        lassign [::aurig::core::schema::_resolve_top $cfg [dict get $view project_root] $rtl \
+            [dict create contexts $contexts] $observe] top_file top_warn
+        dict set view top_file $top_file
+        if {$top_warn ne ""} {lappend warns $top_warn}
+        dict set view warnings $warns
+    } result options]
+    if {$diagnosticVar ne ""} {
+        catch {
+            upvar 1 $diagnosticVar diagnosis
+            set diagnosis $observations
+        }
+    }
+    if {$code} {return -options $options $result}
+    return $view
+}
+
+proc ::aurig::core::schema::_project_view {path cfg} {
     set manifest_dir [file dirname [file normalize $path]]
 
     # project_root: relative to the manifest's own directory (matches the
@@ -1087,13 +1124,45 @@ proc ::aurig::core::schema::scan_project {path} {
     set sim_files [::aurig::core::schema::_collect_fileset $cfg $proj_root sim]
     dict set view file_sets [dict create rtl $rtl_files sim $sim_files]
 
-    # top name->file resolution (the one place core does MORE than build).
-    lassign [::aurig::core::schema::_resolve_top $cfg $proj_root $rtl_files] top_file top_warn
-    dict set view top_file $top_file
-    if {$top_warn ne ""} { lappend warns $top_warn }
-
-    dict set view warnings $warns
     return $view
+}
+
+# Canonical RTL has not been reduced to unique top candidates at this point.
+# An ambiguous path-level selection must not silently select one claim.
+proc ::aurig::core::schema::_top_contexts {manifest records} {
+    set project [file normalize $manifest]
+    set memberships {}
+    foreach record $records {
+        if {[catch {file normalize [dict get $record src]} full]} {continue}
+        dict lappend memberships $full $record
+    }
+    set contexts {}
+    dict for {path sources} $memberships {
+        set standards {}
+        set libraries {}
+        foreach source $sources {
+            lappend standards [dict get $source vhdl_std]
+            lappend libraries [dict get $source lib]
+        }
+        set editions [lsort -unique $standards]
+        set declared [lsearch -all -inline -not -exact $editions ""]
+        set libraries [lsort -unique $libraries]
+        set request [dict create route experimental]
+        if {[llength $declared] > 1} {
+            dict set request edition state conflicting
+        } elseif {[llength $editions] != 1 || $declared eq "" ||
+                   [llength $libraries] != 1 || [lindex $libraries 0] eq ""} {
+            dict set request edition state unknown
+        } else {
+            set source [dict create path $path interpretation canonical project $project \
+                library [lindex $libraries 0] fileset rtl]
+            set edition [lindex $declared 0]
+            dict set request source $source
+            dict set request edition [dict create state known value $edition kind fileset scope $source]
+        }
+        dict set contexts $path $request
+    }
+    return $contexts
 }
 
 # Expand one file_sets group into flat file records.
@@ -1127,10 +1196,31 @@ proc ::aurig::core::schema::_collect_fileset {cfg proj_root group} {
 # Does VHDL file $f declare an entity named $name?
 #   1  -> yes;  0 -> parsed, but not declared;  -1 -> can't tell (non-VHDL or
 #   the parser errored). Verilog/SV are not parsed here, hence -1.
-proc ::aurig::core::schema::_file_declares_entity {f name} {
+proc ::aurig::core::schema::_file_declares_entity {f name {catalog {}} {diagnosticVar ""}} {
     set ext [string tolower [file extension $f]]
     if {$ext ni {.vhd .vhdl}} { return -1 }
-    if {[catch {::aurig::core::analyze::vhdlscan -in $f} pd]} { return -1 }
+    if {$catalog eq ""} {
+        if {[catch {::aurig::core::analyze::vhdlscan -in $f} pd]} {return -1}
+    } else {
+        set request [dict create route experimental]
+        set contexts [dict get $catalog contexts]
+        if {![catch {file normalize $f} full] && [dict exists $contexts $full]} {
+            set request [dict get $contexts $full]
+        }
+        set trace {}
+        set code [catch {
+            ::aurig::core::analyze::vhdlscan_with_context $request [list -in $f] trace
+        } pd options]
+        if {$diagnosticVar ne ""} {
+            upvar 1 $diagnosticVar observations
+            dict set trace path $f
+            lappend observations $trace
+        }
+        if {$code} {
+            if {[dict exists $trace route] && [dict get $trace route] eq "legacy"} {return -1}
+            return -options $options $pd
+        }
+    }
     if {[lsearch -exact [::aurig::core::analyze::q_entity_names $pd] $name] >= 0} { return 1 }
     return 0
 }
@@ -1145,7 +1235,14 @@ proc ::aurig::core::schema::_file_declares_entity {f name} {
 #                         ip_core / non-VHDL source; non-fatal).
 #       * more than one -> ERROR listing the candidates and pointing at
 #                          top_file as the disambiguator (never silently first).
-proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files} {
+proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files {catalog {}} {diagnosticVar ""}} {
+    set observe ""
+    if {$diagnosticVar ne ""} {
+        upvar 1 $diagnosticVar topObservations
+        set observe topObservations
+    }
+    set extra {}
+    if {$catalog ne ""} {set extra [list $catalog $observe]}
     set top [expr {[dict exists $cfg top] ? [dict get $cfg top] : ""}]
 
     if {[dict exists $cfg top_file] && [dict get $cfg top_file] ne ""} {
@@ -1158,7 +1255,7 @@ proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files} {
  anchored at project_root='$proj_root'). Fix the path."
         }
         if {$top ne ""} {
-            set d [::aurig::core::schema::_file_declares_entity $tf $top]
+            set d [::aurig::core::schema::_file_declares_entity $tf $top {*}$extra]
             if {$d == 0} {
                 ::aurig::core::schema::_err \
                     "top_file '$tf' does not declare the top entity '$top'.\
@@ -1179,7 +1276,7 @@ proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files} {
     set candidates {}
     foreach rec $rtl_files {
         set f [dict get $rec src]
-        if {[::aurig::core::schema::_file_declares_entity $f $top] == 1} { lappend candidates $f }
+        if {[::aurig::core::schema::_file_declares_entity $f $top {*}$extra] == 1} { lappend candidates $f }
     }
     set candidates [lsort -unique $candidates]
     if {[llength $candidates] == 0} {

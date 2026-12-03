@@ -40,7 +40,7 @@ proc ::vhdl_index::compatibility::reasons {assessment} {
     return $result
 }
 
-proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar} {
+proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar {expectedPath ""}} {
     upvar 1 $diagnosticVar diagnostic
     variable directory
     if {[info commands ::vhdl_index::analyze_with_reader] eq {}} {
@@ -51,6 +51,10 @@ proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar} {
     }
 
     set root [::aurig::core::analyze::init $path]
+    if {$expectedPath ne "" && [dict get $root meta file] ne $expectedPath} {
+        dict set diagnostic reason source-path-changed
+        return {}
+    }
     set started [clock clicks -microseconds]
     set code [catch {
         ::vhdl_index::analyze_with_reader $path $edition [::vhdl_index::limits {}]
