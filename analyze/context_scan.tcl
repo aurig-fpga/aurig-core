@@ -113,11 +113,11 @@ proc ::aurig::core::analyze::vhdlscan_with_context {context scannerArgs {diagnos
         if {$decision eq "analyze"} {
             set stage attempt
             dict set diagnostic edition $edition
-            set result [::vhdl_index::compatibility::attempt $path $edition diagnostic $expected]
+            ::vhdl_index::compatibility::attempt $path $edition diagnostic $expected
         } else {
             dict set diagnostic reason $decision
         }
-    } message options]
+    } result options]
     if {$code} {
         if {$stage eq "validation" && $code == 1 &&
             [dict get $options -errorcode] eq {AURIG CORE CONTEXT INVALID}} {
@@ -125,6 +125,9 @@ proc ::aurig::core::analyze::vhdlscan_with_context {context scannerArgs {diagnos
         } else {
             dict set diagnostic route internal-error
         }
+    } elseif {![dict get $diagnostic eligible]} {
+        # Capture the original scan before a caller's write trace can run.
+        set code [catch {::aurig::core::analyze::vhdlscan {*}$scannerArgs} result options]
     }
     if {$diagnosticVar ne ""} {
         # Observation delivery is optional and cannot change scan completion.
@@ -139,10 +142,6 @@ proc ::aurig::core::analyze::vhdlscan_with_context {context scannerArgs {diagnos
             set observation $summary
         }
     }
-    if {$code} {return -options $options $message}
-    if {[dict get $diagnostic eligible]} {return $result}
-
-    # Preserve the legacy call frame, vector and completion. No catch or
-    # second parsing pass is needed here.
-    return [::aurig::core::analyze::vhdlscan {*}$scannerArgs]
+    if {$code} {return -options $options $result}
+    return $result
 }
