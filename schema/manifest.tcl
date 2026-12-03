@@ -1049,9 +1049,46 @@ proc ::aurig::core::schema::load_manifest {path} {
 proc ::aurig::core::schema::scan_project {path} {
     lassign [::aurig::core::schema::load_manifest $path] cfg warns
 
-    set view [::aurig::core::schema::_project_view $path $cfg]
+    set manifest_dir [file dirname [file normalize $path]]
+
+    # project_root: relative to the manifest's own directory (matches the
+    # YAML collector's convention); "."/empty -> the manifest dir.
+    set proj_root $manifest_dir
+    if {[dict exists $cfg project_root]} {
+        set pr [string map {\\ /} [dict get $cfg project_root]]
+        if {$pr eq "" || $pr eq "."} {
+            set proj_root $manifest_dir
+        } elseif {[file pathtype $pr] eq "absolute"} {
+            set proj_root $pr
+        } else {
+            set proj_root [file join $manifest_dir $pr]
+        }
+    }
+
+    set view [dict create]
+    foreach k {schema_version project_name top} {
+        dict set view $k [expr {[dict exists $cfg $k] ? [dict get $cfg $k] : ""}]
+    }
+    dict set view project_root $proj_root
+    dict set view device_vendor \
+        [expr {[dict exists $cfg device vendor] ? [dict get $cfg device vendor] : ""}]
+    dict set view external_libraries \
+        [expr {[dict exists $cfg external_libraries] ? [dict get $cfg external_libraries] : {}}]
+    dict set view generics \
+        [expr {[dict exists $cfg generics] ? [dict get $cfg generics] : {}}]
+    dict set view include_dirs_global \
+        [expr {[dict exists $cfg include_dirs_global] ? [dict get $cfg include_dirs_global] : {}}]
+    # ip_cores: pass through OPAQUELY (black box).
+    dict set view ip_cores \
+        [expr {[dict exists $cfg ip_cores] ? [dict get $cfg ip_cores] : {}}]
+
+    # File inventory from file_sets.rtl + file_sets.sim (globs expanded).
+    set rtl_files [::aurig::core::schema::_collect_fileset $cfg $proj_root rtl]
+    set sim_files [::aurig::core::schema::_collect_fileset $cfg $proj_root sim]
+    dict set view file_sets [dict create rtl $rtl_files sim $sim_files]
+
     # top name->file resolution (the one place core does MORE than build).
-    lassign [::aurig::core::schema::_resolve_top $cfg [dict get $view project_root] [dict get $view file_sets rtl]] top_file top_warn
+    lassign [::aurig::core::schema::_resolve_top $cfg $proj_root $rtl_files] top_file top_warn
     dict set view top_file $top_file
     if {$top_warn ne ""} { lappend warns $top_warn }
 
@@ -1068,9 +1105,9 @@ proc ::aurig::core::schema::scan_project_with_context {path {diagnosticVar ""}} 
         set view [::aurig::core::schema::_project_view $path $cfg]
         set rtl [dict get $view file_sets rtl]
         set contexts [::aurig::core::schema::_top_contexts $path $rtl]
-        set observe [expr {$diagnosticVar eq "" ? "" : "observations"}]
-        lassign [::aurig::core::schema::_resolve_top $cfg [dict get $view project_root] $rtl \
-            [dict create contexts $contexts] $observe] top_file top_warn
+        set ownerFrame [expr {$diagnosticVar eq "" ? "" : "#[info level]"}]
+        set probe [list ::aurig::core::schema::_context_declares_entity $contexts $ownerFrame]
+        lassign [::aurig::core::schema::_resolve_top $cfg [dict get $view project_root] $rtl $probe] top_file top_warn
         dict set view top_file $top_file
         if {$top_warn ne ""} {lappend warns $top_warn}
         dict set view warnings $warns
@@ -1085,6 +1122,9 @@ proc ::aurig::core::schema::scan_project_with_context {path {diagnosticVar ""}} 
     return $view
 }
 
+# The opt-in view holds the same fields as the original view. Keep the
+# original scan_project body intact so Tcl reports its original call sites
+# and line numbers when legacy file expansion or top resolution fails.
 proc ::aurig::core::schema::_project_view {path cfg} {
     set manifest_dir [file dirname [file normalize $path]]
 
@@ -1196,33 +1236,36 @@ proc ::aurig::core::schema::_collect_fileset {cfg proj_root group} {
 # Does VHDL file $f declare an entity named $name?
 #   1  -> yes;  0 -> parsed, but not declared;  -1 -> can't tell (non-VHDL or
 #   the parser errored). Verilog/SV are not parsed here, hence -1.
-proc ::aurig::core::schema::_file_declares_entity {f name {catalog {}} {diagnosticVar ""}} {
+proc ::aurig::core::schema::_file_declares_entity {f name} {
     set ext [string tolower [file extension $f]]
     if {$ext ni {.vhd .vhdl}} { return -1 }
-    if {$catalog eq ""} {
-        if {[catch {::aurig::core::analyze::vhdlscan -in $f} pd]} {return -1}
-    } else {
-        set request [dict create route experimental]
-        set contexts [dict get $catalog contexts]
-        if {![catch {file normalize $f} full] && [dict exists $contexts $full]} {
-            set request [dict get $contexts $full]
-        }
-        set trace {}
-        set code [catch {
-            ::aurig::core::analyze::vhdlscan_with_context $request [list -in $f] trace
-        } pd options]
-        if {$diagnosticVar ne ""} {
-            upvar 1 $diagnosticVar observations
-            dict set trace path $f
-            lappend observations $trace
-        }
-        if {$code} {
-            if {[dict exists $trace route] && [dict get $trace route] eq "legacy"} {return -1}
-            return -options $options $pd
-        }
-    }
+    if {[catch {::aurig::core::analyze::vhdlscan -in $f} pd]} { return -1 }
     if {[lsearch -exact [::aurig::core::analyze::q_entity_names $pd] $name] >= 0} { return 1 }
     return 0
+}
+
+# The callback's frame id is minted by scan_project_with_context and stays
+# live for this synchronous lookup. It is used only for optional observations.
+proc ::aurig::core::schema::_context_declares_entity {contexts ownerFrame f name} {
+    if {[string tolower [file extension $f]] ni {.vhd .vhdl}} {return -1}
+    set request [dict create route experimental]
+    if {![catch {file normalize $f} full] && [dict exists $contexts $full]} {
+        set request [dict get $contexts $full]
+    }
+    set trace {}
+    set code [catch {
+        ::aurig::core::analyze::vhdlscan_with_context $request [list -in $f] trace
+    } pd options]
+    if {$ownerFrame ne ""} {
+        upvar $ownerFrame observations observed
+        dict set trace path $f
+        lappend observed $trace
+    }
+    if {$code} {
+        if {[dict exists $trace route] && [dict get $trace route] eq "legacy"} {return -1}
+        return -options $options $pd
+    }
+    return [expr {[lsearch -exact [::aurig::core::analyze::q_entity_names $pd] $name] >= 0}]
 }
 
 # Resolve the top file (F3 hardened). Returns {resolvedPathOrEmpty warningOrEmpty}.
@@ -1235,14 +1278,7 @@ proc ::aurig::core::schema::_file_declares_entity {f name {catalog {}} {diagnost
 #                         ip_core / non-VHDL source; non-fatal).
 #       * more than one -> ERROR listing the candidates and pointing at
 #                          top_file as the disambiguator (never silently first).
-proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files {catalog {}} {diagnosticVar ""}} {
-    set observe ""
-    if {$diagnosticVar ne ""} {
-        upvar 1 $diagnosticVar topObservations
-        set observe topObservations
-    }
-    set extra {}
-    if {$catalog ne ""} {set extra [list $catalog $observe]}
+proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files {probe ::aurig::core::schema::_file_declares_entity}} {
     set top [expr {[dict exists $cfg top] ? [dict get $cfg top] : ""}]
 
     if {[dict exists $cfg top_file] && [dict get $cfg top_file] ne ""} {
@@ -1255,7 +1291,7 @@ proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files {catalog {}} {
  anchored at project_root='$proj_root'). Fix the path."
         }
         if {$top ne ""} {
-            set d [::aurig::core::schema::_file_declares_entity $tf $top {*}$extra]
+            set d [{*}$probe $tf $top]
             if {$d == 0} {
                 ::aurig::core::schema::_err \
                     "top_file '$tf' does not declare the top entity '$top'.\
@@ -1276,7 +1312,7 @@ proc ::aurig::core::schema::_resolve_top {cfg proj_root rtl_files {catalog {}} {
     set candidates {}
     foreach rec $rtl_files {
         set f [dict get $rec src]
-        if {[::aurig::core::schema::_file_declares_entity $f $top {*}$extra] == 1} { lappend candidates $f }
+        if {[{*}$probe $f $top] == 1} { lappend candidates $f }
     }
     set candidates [lsort -unique $candidates]
     if {[llength $candidates] == 0} {
