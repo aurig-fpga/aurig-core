@@ -40,6 +40,43 @@ proc ::vhdl_index::compatibility::reasons {assessment} {
     return $result
 }
 
+# Tcl 8.6 CALL and INNER records hold argument objects. Within the caught
+# experimental phase those operands can be a model, a view, or derived
+# source data. Keep frame and instruction identities, known public operands,
+# and UP offsets. The actual message, code and textual traceback stay intact.
+proc ::vhdl_index::compatibility::fault_options {options} {
+    if {![dict exists $options -errorstack] || [dict get $options -code] != 1} {
+        return $options
+    }
+    set stack {}
+    set omitted {<private frontend operands>}
+    foreach {kind detail} [dict get $options -errorstack] {
+        switch -- $kind {
+            CALL - INNER {
+                if {[catch {llength $detail} count]} {
+                    set detail [list $omitted]
+                } elseif {$count > 1} {
+                    set name [lindex $detail 0]
+                    if {$kind eq "CALL" && $name in {::vhdl_index::analyze_with_reader ::vhdl_index::compatibility::attempt}} {
+                        # The entry calls carry only path, edition and scan controls.
+                    } elseif {$kind eq "CALL" && $name in {proof::project assemble}} {
+                        # These entry calls carry private data as the first operand.
+                        lset detail 1 $omitted
+                    } elseif {$kind eq "INNER" && $name in {invokeStk1 invokeStk4}} {
+                        set detail [lrange $detail 0 1]
+                        if {$count > 2} {lappend detail $omitted}
+                    } else {
+                        set detail [list $name $omitted]
+                    }
+                }
+            }
+        }
+        lappend stack $kind $detail
+    }
+    dict set options -errorstack $stack
+    return $options
+}
+
 proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar {expectedPath ""}} {
     upvar 1 $diagnosticVar diagnostic
     variable directory
@@ -64,30 +101,34 @@ proc ::vhdl_index::compatibility::attempt {path edition diagnosticVar {expectedP
         dict set diagnostic reader_code [dict get $options -errorcode]
         return {}
     }
-    if {$code} {return -options $options $model}
+    if {$code} {return -options [fault_options $options] $model}
     set analyzed [clock clicks -microseconds]
     dict set diagnostic analysis_us [expr {$analyzed - $started}]
-    if {[lindex [dict get $model source_id] 0] ne [dict get $root meta file]} {
-        dict set diagnostic reason source-path-changed
-        return {}
-    }
-    dict set diagnostic analysis_stages_us [dict get $model timing_us]
-    set assessment [proof::project $model $path 1]
-    unset model
-    dict set diagnostic projection_stages_us [dict get $assessment timings]
-    dict set diagnostic projection_mode scanner-contract
-    dict set diagnostic proof_us [expr {[clock clicks -microseconds] - $analyzed}]
-    if {![dict get $assessment full_legacy_eligible]} {
-        dict set diagnostic reason field-proof
-        dict set diagnostic reasons [reasons $assessment]
-        return {}
-    }
+    set code [catch {
+        if {[lindex [dict get $model source_id] 0] ne [dict get $root meta file]} {
+            dict set diagnostic reason source-path-changed
+            return {}
+        }
+        dict set diagnostic analysis_stages_us [dict get $model timing_us]
+        set assessment [proof::project $model $path 1]
+        unset model
+        dict set diagnostic projection_stages_us [dict get $assessment timings]
+        dict set diagnostic projection_mode scanner-contract
+        dict set diagnostic proof_us [expr {[clock clicks -microseconds] - $analyzed}]
+        if {![dict get $assessment full_legacy_eligible]} {
+            dict set diagnostic reason field-proof
+            dict set diagnostic reasons [reasons $assessment]
+            return {}
+        }
 
-    set assembling [clock clicks -microseconds]
-    set result [assemble $assessment $root]
-    dict set diagnostic assembly_us [expr {[clock clicks -microseconds] - $assembling}]
-    dict set diagnostic route experimental
-    dict set diagnostic eligible 1
+        set assembling [clock clicks -microseconds]
+        set result [assemble $assessment $root]
+        dict set diagnostic assembly_us [expr {[clock clicks -microseconds] - $assembling}]
+        dict set diagnostic route experimental
+        dict set diagnostic eligible 1
+        set result
+    } result options]
+    if {$code} {return -options [fault_options $options] $result}
     return $result
 }
 

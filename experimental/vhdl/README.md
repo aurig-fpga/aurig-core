@@ -131,8 +131,17 @@ configuration or a reviewed current compile command. For file-set evidence use
 library and file set in the source and claim. Evidence states `unknown`,
 `conflicting` and `unsupported` retain the original scanner call. The original
 argv is a single list and is forwarded intact on refusal. An optional caller
-variable receives a small routing observation. The parse dictionary stays the
-legacy shape. Unexpected adapter errors propagate with Tcl options.
+variable receives a small routing observation after scan completion.
+Observation writes are best-effort. The scan's captured Tcl result and options
+are retained even when a caller's write trace fails. The parse dictionary stays
+the legacy shape.
+
+Unexpected adapter errors propagate with their original message, code and
+textual traceback. On Tcl 8.6, the structured error stack preserves call and
+instruction identities while replacing operand values that can hold private
+frontend data inside the failed analysis, proof or assembly phase. Outer
+scanner frames and known public operands are preserved. The legacy scanner
+keeps its existing error records.
 
 `::aurig::core::schema::scan_project_with_context path ?diagnosticVar?` opts
 into this route during canonical top lookup. Its optional variable receives
